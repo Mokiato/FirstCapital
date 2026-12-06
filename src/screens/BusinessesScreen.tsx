@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useGameStore } from '../game/store';
 import { BUSINESSES } from '../data/businesses';
-import { getCompanyLevel } from '../game/selectors';
+// getCompanyLevel больше не используется — проверка уровня бизнесов убрана (задача 3)
 import { OpenBusinessModal } from '../components/OpenBusinessModal';
 import { ManageBusinessRuntimeModal } from '../components/ManageBusinessRuntimeModal';
 import { formatMoney } from '../game/domain/money';
@@ -22,7 +22,8 @@ export default function BusinessesScreen() {
   const [openProductionPremisesId, setOpenProductionPremisesId] = useState<string | null>(null);
   const [openOfficeOfficeId, setOpenOfficeOfficeId] = useState<string | null>(null);
   const [manageEnterpriseId, setManageEnterpriseId] = useState<string | null>(null);
-  const level = getCompanyLevel(state);
+  // [UX] Все бизнесы открыты с первого хода. unlockLevel в данных оставлен,
+  // но проверка убрана. Работы (careers) по-прежнему открываются по уровню.
   const myBusinesses = state.businesses;
   const openedDefIds = new Set(myBusinesses.map((b) => b.defId));
   const availableDefs = BUSINESSES.filter((b) => !openedDefIds.has(b.id));
@@ -119,7 +120,6 @@ export default function BusinessesScreen() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {availableDefs.map((def) => {
               // [UX] Все бизнесы открыты с первого хода. Оставили бейдж «🔓» для визуальной чистоты.
-              const locked = false;
               return (
                 <div key={def.id} className="border border-[#D8D0C4] bg-[#F4F1EA] p-5 flex flex-col justify-between">
                 <div>

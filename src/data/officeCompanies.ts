@@ -6,17 +6,19 @@
 import type { StaffRole, ManualOp } from './businesses';
 
 export type OfficeBonusKind =
-  | 'constructionDiscount'   // скидка на открытие/улучшение строительных бизнесов
-  | 'itRevenue'              // +% к выручке офисных бизнесов (IT)
-  | 'taxReduction'           // −% налогов бизнесам
-  | 'hireQuality'            // +% к квалификации нанимаемых
-  | 'fineReduction'          // −% штрафов от инспекций
-  | 'purchaseDiscount'       // −% к ценам закупок на склад
-  | 'contractBonus'          // +% к наградам по контрактам
-  | 'breakdownReduction'     // −% к ущербу от поломок оборудования
-  | 'entertainmentRevenue'   // +% к выручке развлекательных бизнесов
-  | 'insuranceDiscount'      // −% к страховым выплатам
-  | 'demandBonus';           // +% к спросу (demandMultiplier)
+  | 'constructionDiscount'
+  | 'itRevenue'
+  | 'taxReduction'
+  | 'hireQuality'
+  | 'turnoverReduction'      // [§12.1] −% текучки кадров (HR-бюро)
+  | 'hiringCostReduction'    // [§12.1] −% стоимости найма (HR-бюро)
+  | 'fineReduction'
+  | 'purchaseDiscount'
+  | 'contractBonus'
+  | 'breakdownReduction'
+  | 'entertainmentRevenue'
+  | 'insuranceDiscount'
+  | 'demandBonus';
 
 export interface OfficeBonus {
   kind: OfficeBonusKind;
@@ -30,16 +32,15 @@ export interface OfficeCompanyDef {
   description: string;
   baseRevenue: number;
   fixedCosts: number;
+  /** [§12.1] Максимум 1 офис данного типа. */
+  uniquePerGroup: true;
   startingEquipment: number;
-  /** Разовое оборудование при открытии: id → количество (по опт-цене). */
   requiredEquipment?: Record<string, number>;
   staffRoles: StaffRole[];
   unlockLevel: number;
   paybackTarget: [number, number];
-  /** Бонусы, которые компания даёт другим бизнесам игрока. */
   bonuses: OfficeBonus[];
   manualOps?: ManualOp[];
-    /** Рабочий персонал: role → количество. */
   workerStaff?: Record<string, number>;
 }
 
@@ -49,7 +50,8 @@ export const OFFICE_COMPANIES: OfficeCompanyDef[] = [
     id: 'off_project_bureau',
     name: 'Проектное бюро',
     description: 'Проектирует здания и реконструкции для строительных компаний и владельцев недвижимости.',
-    baseRevenue: 350_000, fixedCosts: 120_000,
+    baseRevenue: 210_000, fixedCosts: 120_000,
+    uniquePerGroup: true,
     startingEquipment: 300_000,
     requiredEquipment: { it_equipment: 1 },
     staffRoles: ['manager', 'hr', 'accountant'],
@@ -65,7 +67,8 @@ export const OFFICE_COMPANIES: OfficeCompanyDef[] = [
     id: 'off_system_integrator',
     name: 'Интегратор корпоративных систем',
     description: 'Устанавливает бизнес-программы, кассы, сети и защиту данных для магазинов, офисов и производств.',
-    baseRevenue: 400_000, fixedCosts: 140_000,
+    baseRevenue: 240_000, fixedCosts: 140_000,
+    uniquePerGroup: true,
     startingEquipment: 400_000,
     requiredEquipment: { it_equipment: 2 },
     staffRoles: ['manager', 'hr', 'accountant'],
@@ -81,7 +84,8 @@ export const OFFICE_COMPANIES: OfficeCompanyDef[] = [
     id: 'off_accounting_bureau',
     name: 'Бухгалтерское и аудиторское бюро',
     description: 'Помогает предприятиям вести отчётность, проверять расходы и готовить документы.',
-    baseRevenue: 250_000, fixedCosts: 90_000,
+    baseRevenue: 140_000, fixedCosts: 90_000,
+    uniquePerGroup: true,
     startingEquipment: 200_000,
     requiredEquipment: { it_equipment: 1 },
     staffRoles: ['manager', 'hr', 'accountant'],
@@ -97,13 +101,18 @@ export const OFFICE_COMPANIES: OfficeCompanyDef[] = [
     id: 'off_hr_bureau',
     name: 'Кадровое бюро и учебный центр',
     description: 'Подбирает сотрудников и обучает их для компаний игрока. Дополняет внутренний HR.',
-    baseRevenue: 220_000, fixedCosts: 80_000,
+    baseRevenue: 125_000, fixedCosts: 80_000,
+    uniquePerGroup: true,
     startingEquipment: 250_000,
     requiredEquipment: { it_equipment: 1 },
     staffRoles: ['manager', 'hr', 'accountant'],
     unlockLevel: 10,
     paybackTarget: [10, 15],
-    bonuses: [{ kind: 'hireQuality', value: 0.10 }],
+        bonuses: [
+      { kind: 'hireQuality',         value: 0.10 },
+      { kind: 'turnoverReduction',   value: 0.50 },
+      { kind: 'hiringCostReduction', value: 0.40 },
+    ],
     manualOps: ['pay_bills'],
     workerStaff: { recruiter: 2, trainer: 1, courses_coordinator: 1 },
   },
@@ -113,7 +122,8 @@ export const OFFICE_COMPANIES: OfficeCompanyDef[] = [
     id: 'off_legal_bureau',
     name: 'Юридическое и тендерное бюро',
     description: 'Готовит договоры, сопровождает контракты и помогает участвовать в закупках.',
-    baseRevenue: 300_000, fixedCosts: 110_000,
+    baseRevenue: 190_000, fixedCosts: 110_000,
+    uniquePerGroup: true,
     startingEquipment: 300_000,
     requiredEquipment: { it_equipment: 1 },
     staffRoles: ['manager', 'hr', 'accountant'],
@@ -132,7 +142,8 @@ export const OFFICE_COMPANIES: OfficeCompanyDef[] = [
     id: 'off_procurement_center',
     name: 'Центр закупок и контроля затрат',
     description: 'Сравнивает предложения поставщиков и оптимизирует закупки через «Магистраль Трейд».',
-    baseRevenue: 280_000, fixedCosts: 100_000,
+    baseRevenue: 155_000, fixedCosts: 100_000,
+    uniquePerGroup: true,
     startingEquipment: 300_000,
     requiredEquipment: { it_equipment: 1 },
     staffRoles: ['manager', 'hr', 'accountant'],
@@ -148,7 +159,8 @@ export const OFFICE_COMPANIES: OfficeCompanyDef[] = [
     id: 'off_quality_lab',
     name: 'Лаборатория качества и сертификации',
     description: 'Проверяет продукцию и помогает производствам получать сертификаты и заключать новые контракты.',
-    baseRevenue: 320_000, fixedCosts: 120_000,
+    baseRevenue: 195_000, fixedCosts: 120_000,
+    uniquePerGroup: true,
     startingEquipment: 500_000,
     requiredEquipment: { it_equipment: 1 },
     staffRoles: ['manager', 'hr', 'accountant'],
@@ -164,7 +176,8 @@ export const OFFICE_COMPANIES: OfficeCompanyDef[] = [
     id: 'off_engineering_service',
     name: 'Инженерный сервис',
     description: 'Планирует обслуживание станков, оборудования и инженерных систем в производствах, клиниках и коммерческих зданиях.',
-    baseRevenue: 330_000, fixedCosts: 120_000,
+    baseRevenue: 200_000, fixedCosts: 120_000,
+    uniquePerGroup: true,
     startingEquipment: 400_000,
     requiredEquipment: { it_equipment: 1, automation: 1 },
     staffRoles: ['manager', 'hr', 'accountant'],
@@ -180,7 +193,8 @@ export const OFFICE_COMPANIES: OfficeCompanyDef[] = [
     id: 'off_game_studio',
     name: 'Игровая студия',
     description: 'Разработка игр и интерактивных приложений для внутреннего и внешнего рынка.',
-    baseRevenue: 450_000, fixedCosts: 180_000,
+    baseRevenue: 295_000, fixedCosts: 180_000,
+    uniquePerGroup: true,
     startingEquipment: 600_000,
     requiredEquipment: { it_equipment: 3 },
     staffRoles: ['manager', 'hr', 'accountant'],
@@ -196,7 +210,8 @@ export const OFFICE_COMPANIES: OfficeCompanyDef[] = [
     id: 'off_insurance_bureau',
     name: 'Страховое бюро',
     description: 'Подбирает страховку для зданий, оборудования и транспорта через «ИншурЛайн».',
-    baseRevenue: 260_000, fixedCosts: 90_000,
+    baseRevenue: 150_000, fixedCosts: 90_000,
+    uniquePerGroup: true,
     startingEquipment: 250_000,
     requiredEquipment: { it_equipment: 1 },
     staffRoles: ['manager', 'hr', 'accountant'],
@@ -212,7 +227,8 @@ export const OFFICE_COMPANIES: OfficeCompanyDef[] = [
     id: 'off_analytics_center',
     name: 'Аналитический центр',
     description: 'Изучает спрос и цены для магазинов и производств. Исследование рынка, а не реклама.',
-    baseRevenue: 300_000, fixedCosts: 100_000,
+    baseRevenue: 175_000, fixedCosts: 100_000,
+    uniquePerGroup: true,
     startingEquipment: 350_000,
     requiredEquipment: { it_equipment: 2 },
     staffRoles: ['manager', 'hr', 'accountant'],
@@ -227,3 +243,14 @@ export const OFFICE_COMPANIES: OfficeCompanyDef[] = [
 export const OFFICE_COMPANIES_BY_ID: Record<string, OfficeCompanyDef> = Object.fromEntries(
   OFFICE_COMPANIES.map((c) => [c.id, c]),
 );
+
+/** [§12.1] Проверка уникальности офиса перед открытием. */
+export function canOpenOffice(
+  def: OfficeCompanyDef,
+  owned: ReadonlyArray<Pick<OfficeCompanyDef, 'id'>>,
+): { ok: true } | { ok: false; reason: string } {
+  if (def.uniquePerGroup && owned.some((o) => o.id === def.id)) {
+    return { ok: false, reason: `Офис «${def.name}» уже открыт` };
+  }
+  return { ok: true };
+}

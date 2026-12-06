@@ -1,6 +1,6 @@
 ﻿import type { LoanRuntime, Money } from '../domain/types';
 import { moneyAdd, moneyCmp, moneyMax, moneyMin, moneyMul, moneySub, ZERO_MONEY } from '../domain/money';
-import { getLoanRateFor } from '../config/credit';
+import { CREDIT, getLoanRateFor } from '../config/credit';
 
 /**
  * @deprecated Используйте `getLoanRateFor(score, hasCollateral)` из `config/credit`.
