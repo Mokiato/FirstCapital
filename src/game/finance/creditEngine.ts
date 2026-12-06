@@ -1,10 +1,14 @@
 ﻿import type { LoanRuntime, Money } from '../domain/types';
 import { moneyAdd, moneyCmp, moneyMax, moneyMin, moneyMul, moneySub, ZERO_MONEY } from '../domain/money';
+import { getLoanRateFor } from '../config/credit';
 
+/**
+ * @deprecated Используйте `getLoanRateFor(score, hasCollateral)` из `config/credit`.
+ * Оставлено для обратной совместимости (LoanPanel, старые вызовы).
+ * Возвращает ставку БЕЗ скидки за залог.
+ */
 export function monthlyRateForCreditScore(creditScore: number): number {
-  if (creditScore < 300) return 0.03;
-  if (creditScore <= 700) return 0.02;
-  return 0.01;
+  return getLoanRateFor(creditScore, false);
 }
 
 export function estimateMonthlyPayment(principal: Money, monthlyRate: number, termMonths: number): Money {
@@ -27,15 +31,30 @@ export interface CreateLoanInput {
   termMonths: number;
   currentMonth: number;
   existingLoan?: LoanRuntime | null;
+  /** [§10.3] Банк даёт скидку на ставку, если netWorth > 3 × amount. */
+  hasCollateral?: boolean;
+  /** [iii] Баланс игрока — учитывается в лимите как залог (balance × collateralBalanceMultiplier). */
+  balance?: number;
 }
 
 export function createLoan(input: CreateLoanInput): { ok: true; loan: LoanRuntime } | { ok: false; reason: string } {
   if (input.existingLoan?.status === 'active') return { ok: false, reason: 'Нельзя иметь несколько активных кредитов.' };
   if (![3, 6, 12].includes(input.termMonths)) return { ok: false, reason: 'Доступны сроки 3, 6 или 12 месяцев.' };
-  const limit = calculateCreditLimit(input.monthlyProfit, input.ratingCoefficient);
+  // [iii] Кредитный лимит = доход × коэффициент + баланс × collateralBalanceMultiplier.
+  // Позволяет игроку без бизнесов взять кредит на первый бизнес, если есть накопления
+  // и работа. Соответствует GDD §10.3 «залог = ваши деньги».
+  const profitLimit = calculateCreditLimit(input.monthlyProfit, input.ratingCoefficient);
+  const balanceNum = input.balance ?? 0;
+  const balanceLimit = String(Math.round(balanceNum * CREDIT.collateralBalanceMultiplier));
+  const limit = moneyAdd(profitLimit, balanceLimit);
   if (moneyCmp(input.amount, ZERO_MONEY) <= 0) return { ok: false, reason: 'Сумма кредита должна быть больше нуля.' };
-  if (moneyCmp(input.amount, limit) > 0) return { ok: false, reason: 'Запрошенная сумма выше кредитного лимита.' };
-  const monthlyRate = monthlyRateForCreditScore(input.creditScore);
+  if (moneyCmp(input.amount, limit) > 0) {
+    return {
+      ok: false,
+      reason: `Запрошенная сумма выше кредитного лимита (${Math.round(Number(limit))} ₽). Доход × коэф. + баланс × ${CREDIT.collateralBalanceMultiplier}.`,
+    };
+  }
+  const monthlyRate = getLoanRateFor(input.creditScore, input.hasCollateral ?? false);
   return { ok: true, loan: {
     id: `loan-${input.currentMonth}-${Date.now()}`,
     originalPrincipal: input.amount, balance: input.amount, arrears: ZERO_MONEY,

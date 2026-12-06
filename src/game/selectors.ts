@@ -112,6 +112,8 @@ export type OfficeBonuses = {
   itRevenue: number;
   taxReduction: number;
   hireQuality: number;
+  turnoverReduction: number;      // [§12.1] −% текучки кадров (HR-бюро)
+  hiringCostReduction: number;    // [§12.1] −% стоимости найма (HR-бюро)
   fineReduction: number;
   purchaseDiscount: number;
   contractBonus: number;
@@ -125,21 +127,68 @@ export type OfficeBonuses = {
  * Собирает бонусы от всех активных офисных компаний.
  * Одинаковые бонусы НЕ суммируются — берётся максимум.
  */
+// [§12.2] Правила суммирования бонусов:
+//   contractBonus, purchaseDiscount, constructionDiscount — аддитивно (с капом);
+//   taxReduction, fineReduction — мультипликативно (1−a)(1−b)…;
+//   остальные — max (не суммируются, чтобы не получить >100%).
+//
+// Капы §12.2:
+//   purchaseDiscount     ≤ 20%  (на цену NPC)
+//   taxReduction         ≤ 45%  (после мультипликативного перемножения)
+//   fineReduction        ≤ 50%  (после мультипликативного перемножения)
+//   constructionDiscount ≤ 25%  (денежно-монтажная часть CAPEX)
 export function getOfficeBonuses(state: GameState): OfficeBonuses {
   const result: OfficeBonuses = {
     constructionDiscount: 0, itRevenue: 0, taxReduction: 0, hireQuality: 0,
+    turnoverReduction: 0, hiringCostReduction: 0,
     fineReduction: 0, purchaseDiscount: 0, contractBonus: 0, breakdownReduction: 0,
     entertainmentRevenue: 0, insuranceDiscount: 0, demandBonus: 0,
   };
+
+  let purchaseSum = 0;
+  let constructionSum = 0;
+  let contractSum = 0;
+  let taxProduct = 1;
+  let fineProduct = 1;
 
   for (const ent of state.enterprises ?? []) {
     if (ent.type !== 'office' || ent.status !== 'operating') continue;
     const def = OFFICE_COMPANIES_BY_ID[ent.defId];
     if (!def) continue;
     for (const b of def.bonuses) {
-      result[b.kind] = Math.max(result[b.kind], b.value);
+      switch (b.kind) {
+        case 'contractBonus':
+          contractSum += b.value;
+          break;
+        case 'purchaseDiscount':
+          purchaseSum += b.value;
+          break;
+        case 'constructionDiscount':
+          constructionSum += b.value;
+          break;
+        case 'taxReduction':
+          taxProduct *= (1 - b.value);
+          break;
+        case 'fineReduction':
+          fineProduct *= (1 - b.value);
+          break;
+        default:
+          // max для hireQuality, turnoverReduction, hiringCostReduction,
+          // itRevenue, entertainmentRevenue, insuranceDiscount,
+          // breakdownReduction, demandBonus.
+          result[b.kind] = Math.max(result[b.kind], b.value);
+      }
     }
   }
+
+  // Аддитивные с капом
+  result.contractBonus = Math.min(0.50, contractSum);           // §12.2: +15% (Юр.бюро + Лаб.)
+  result.purchaseDiscount = Math.min(0.20, purchaseSum);        // §12.2: кап ≤20%
+  result.constructionDiscount = Math.min(0.25, constructionSum); // §12.2: кап ≤25%
+
+  // Мультипликативные с капом
+  result.taxReduction = Math.min(0.45, 1 - taxProduct);         // §12.2: кап ≤45%
+  result.fineReduction = Math.min(0.50, 1 - fineProduct);       // §12.2: кап ≤50%
 
   return result;
 }

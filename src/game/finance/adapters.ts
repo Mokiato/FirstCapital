@@ -14,21 +14,18 @@ import {
   type MetalId,
 } from '../../data/finance';
 
-/** Месячная доходность → годовая (сложный процент). */
-function monthlyToAnnual(monthlyYield: number): number {
-  return Math.pow(1 + monthlyYield, 12) - 1;
-}
-
 /** Купон в месяц → годовой (простой). */
 function monthlyCouponToAnnual(monthly: number): number {
   return monthly * 12;
 }
 
+// [§3.1] Фонды: доходность месячная, БЕЗ преобразования в годовую.
+// Источник — data/finance.ts: FundDef.monthlyYield (0.008 = 0.8%/мес).
 export function buildFundDefinitions(): FundDefinition[] {
   return FUNDS.map((f) => ({
     id: f.id,
     name: f.name,
-    annualYield: monthlyToAnnual(f.monthlyYield),
+    monthlyYield: f.monthlyYield,
     monthlyVolatility: f.volatility,
   }));
 }

@@ -2,6 +2,7 @@
 // ПРОИЗВОДНЫЙ файл: единственный источник правды — companies.ts.
 // Здесь только состояние акций (цена, история) и функция рыночного тика.
 // Тик должен вызываться из симуляционного ядра (Блок 1), а не из App.tsx.
+// [§11.1] Устаревшие поля emoji/ticker удалены (Блок 9). UI берёт эмодзи из companyInfo.ts.
 
 import { COMPANIES, type SectorId, type StockBehavior } from './companies';
 
@@ -20,11 +21,7 @@ export interface Stock {
   /** Последние 100 точек цены (включая текущую) */
   history: number[];
   /** Устаревшее поле для совместимости с UI, если где-то используется */
-    volatility?: number;
-  /** @deprecated для старого UI, удаляется в Блоке 9 */
-  emoji?: string;
-  /** @deprecated для старого UI, удаляется в Блоке 9 */
-  ticker?: string;
+  volatility?: number;
 }
 
 /** Волатильность за один рыночный тик (≈0.1 игрового месяца). */
@@ -48,8 +45,6 @@ export const STOCKS: Stock[] = COMPANIES.map(c => ({
   basePrice: c.basePrice,
   history: [c.basePrice],
   volatility: BEHAVIOR_VOLATILITY[c.stockBehavior],
-  emoji: '📈',
-  ticker: c.id.slice(0, 4).toUpperCase(),
 }));
 
 /**

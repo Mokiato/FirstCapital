@@ -5,7 +5,8 @@ import { CAREERS_BY_ID } from '../data/careers';
 import { useClockStore } from './simulation/clockStore';
 import { getMonthLabel } from './simulation/clock';
 import { tickMarket } from './market/marketEngine';
-import { getCompanyPriceMultiplier } from './events/eventEngine';
+import { computeHealthIndex } from './market/health';
+import { getEventExpectationFactor } from './events/eventEngine';
 import {
   getNpcUnitPrice,
   getB2BUnitPrice,
@@ -34,6 +35,7 @@ import { getOfficeBonuses } from './selectors';
 import { TAXES } from './config/taxes';
 import { EMPLOYEE_ROLES_BY_ID, isManagementRole, computeWorkerSalaries } from '../data/employees';
 import { getRemainingNpcDemand } from './economy/npcDemand';
+
 import type {
   WarehouseRuntime, WarehouseEmployee, WarehouseRole, RentalOffer, RentedProperty,
 } from './domain/warehouseTypes';
@@ -54,6 +56,10 @@ import {
   findDefForRuntime,
 } from './business/adapters';
 import { RESOURCES_BY_ID } from '../data/resources';
+import {
+  getDepositMonthlyRate,
+  type DepositTermMonths,
+} from '../data/deposits';
 import { FOOD_ITEMS_BY_ID } from '../data/food';
 import {
   createLoan,
@@ -175,7 +181,6 @@ export interface GameState extends SelectorState {
   resolveWarehouseEvent: (warehouseId: string) => { ok: boolean; reason?: string };
   /** Продать ресурс со склада: B2B 0.90× в пределах спроса, слив 0.45× сверх. */
   sellResourceFromWarehouse: (warehouseId: string, resourceId: string, quantity: number) => { ok: boolean; reason?: string; total?: string };
-
   /** Оплатить счёт за обслуживание своего парка (расходники fuel/parts/lubricants). */
   payFleetInvoice: (warehouseId: string) => { ok: boolean; reason?: string };
     // ========== ПРОИЗВОДСТВА И ОФИСНЫЕ КОМПАНИИ ==========
@@ -185,6 +190,8 @@ export interface GameState extends SelectorState {
   openOfficeCompany: (officeId: string, companyId: string) => { ok: boolean; reason?: string };
   /** Закрыть производство или офисную компанию (помещение остаётся у игрока). */
   closeEnterprise: (enterpriseId: string) => { ok: boolean; reason?: string };
+  /** Частично обновить поля предприятия (страховка, распределение продукции и т.п.). */
+  updateEnterprise: (enterpriseId: string, patch: Partial<EnterpriseRuntime>) => void;
   /** Назначить головной офис (или снять, передав null). */
   setHeadOffice: (officeId: string | null) => void;
   /** Распределение продукции производства: resourceId → {toWarehouse, toSell}. */
@@ -529,17 +536,41 @@ onCompletedMonths: (completedMonths) => {
     // Не более одного тика на игровой месяц.
     if (monthIndex <= s.lastMarketTickIndex) return;
 
+    const activeEvents = s.activeEvents ?? [];
+
+    // ── 1. [§11.1] Пересчёт HealthIndex и накопление сигналов ──
+    const companiesWithHI = s.marketCompanies.map((c) => {
+      const prevHI = c.healthIndex ?? computeHealthIndex(c);
+      const newHI = computeHealthIndex(c);
+      return { ...c, previousHealthIndex: prevHI, healthIndex: newHI };
+    });
+
     const companySignals: Record<string, number> = {};
-    for (const c of s.marketCompanies) {
-      const mult = getCompanyPriceMultiplier(s.activeEvents, c.id, monthIndex);
-      if (mult !== 1) companySignals[c.id] = mult - 1;
+    for (const c of companiesWithHI) {
+      const prevHI = c.previousHealthIndex ?? 1.0;
+      const newHI = c.healthIndex ?? 1.0;
+
+      // Прирост цены от изменения HI (0.50 → 1.05 даёт ×2.1 → §11.2)
+      const hiReturn = prevHI > 0 ? newHI / prevHI - 1 : 0;
+
+      // Прирост цены от событий (анонс 65% + реализация 35% × HI)
+      const efNow = getEventExpectationFactor(activeEvents, c.id, monthIndex, newHI);
+      const efPrev = getEventExpectationFactor(activeEvents, c.id, monthIndex - 1, newHI);
+      const eventReturn = efPrev > 0 ? efNow / efPrev - 1 : 0;
+
+      const totalSignal = hiReturn + eventReturn;
+      if (Math.abs(totalSignal) > 1e-6) {
+        companySignals[c.id] = totalSignal;
+      }
     }
 
-    const nextCompanies = tickMarket(s.marketCompanies, {
+    // ── 2. Тик рынка (только price/history — HI уже пересчитан) ──
+    const nextCompanies = tickMarket(companiesWithHI, {
       minuteIndex: monthIndex,
       monthIndex,
       companySignals,
     });
+
     set({
       marketCompanies: nextCompanies,
       lastMarketTickIndex: monthIndex,
@@ -613,13 +644,9 @@ onCompletedMonths: (completedMonths) => {
       return { ok: false, reason: 'Недостаточно средств' };
     }
 
-    // Ставка за весь срок (можно менять — чем дольше, тем выгоднее)
-const rateByTerm: Record<number, number> = {
-  3: 0.004,   // 0.4% в месяц
-  6: 0.005,   // 0.5% в месяц
-  12: 0.006,  // 0.6% в месяц
-};
-const monthlyRate = rateByTerm[termMonths] ?? 0.004;
+    // [§10.2] Ставка строго из DEPOSIT_RATES_BY_TERM (0.5 / 0.7 / 0.9 %/мес).
+    const term = termMonths as DepositTermMonths;
+    const monthlyRate = getDepositMonthlyRate(term);
 
     const tx = get().recordTransaction({
       direction: 'expense',
@@ -629,13 +656,13 @@ const monthlyRate = rateByTerm[termMonths] ?? 0.004;
     });
     if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
 
-const deposit: FixedDeposit = {
-  id: `dep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-  amount: String(amount),
-  termMonths,
-  monthsLeft: termMonths,
-  monthlyRate,
-};
+    const deposit: FixedDeposit = {
+      id: `dep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      amount: String(amount),
+      termMonths: term,
+      monthsLeft: term,
+      monthlyRate,
+    };
 
     set((st) => ({ fixedDeposits: [...st.fixedDeposits, deposit] }));
     toast.success(`Вклад открыт: ${formatMoney(String(amount))}`, {
@@ -857,6 +884,22 @@ const deposit: FixedDeposit = {
         Number(runtime.monthlyMaintenance ?? 0);
       monthly += Math.max(0, monthlyGross - monthlyExpenses);
     }
+
+    // [iii] Зарплата от работы — игрок без бизнесов тоже должен иметь доход
+    // для расчёта кредитного лимита. Уровень профессии даёт multiplier.
+    const careerId = s.currentCareerId;
+    if (careerId) {
+      const career = CAREERS_BY_ID[careerId];
+      const prog = s.careerProgress?.[careerId];
+      if (career && prog) {
+        const stage = Math.max(
+          0,
+          Math.min(prog.stageIndex, career.levelMultipliers.length - 1),
+        );
+        monthly += career.baseIncome * (career.levelMultipliers[stage] ?? 1);
+      }
+    }
+
     return String(Math.round(monthly));
   },
 
@@ -868,6 +911,13 @@ const deposit: FixedDeposit = {
     const s = get();
     const activeLoan = s.loans.find((l) => l.status === 'active');
 
+    // [§10.3] Залог: банк сам даёт скидку на ставку, если netWorth > 3 × amount.
+    const netWorth = Number(get().getPlayerCapital());
+    const hasCollateral = netWorth > 3 * amount;
+
+    // [iii] Баланс идёт в лимит отдельным слагаемым (balance × collateralBalanceMultiplier).
+    const balance = Number(s.balanceDecimal);
+
     const result = createLoan({
       amount: String(Math.round(amount)),
       monthlyProfit: get().getMonthlyProfit(),
@@ -876,6 +926,8 @@ const deposit: FixedDeposit = {
       termMonths,
       currentMonth: Math.floor(s.totalGameMonths),
       existingLoan: activeLoan ?? null,
+      hasCollateral,
+      balance,
     });
 
     if (!result.ok) {
@@ -1177,16 +1229,15 @@ const deposit: FixedDeposit = {
       },
     );
 
-    // Бонус проектного бюро — только для строительных бизнесов
-    const officeBonuses = getOfficeBonuses(s);
-    const isConstruction = def.id === 'construction_co';
-    const constructionMult = isConstruction ? (1 - officeBonuses.constructionDiscount) : 1;
-
-    const total =
-      Math.round(
-        (equipment + premises + firstMonthRent + firstMonthUtilities +
-          requiredEquipmentCost + initialResourcesCost + operatingCapital) * constructionMult,
-      ) + capexPlan.marketTotal;
+      // [§12.2] Скидка constructionDiscount уже применена в capex.ts:getCapexDiscount
+      // (аддитивно: Проектное бюро +10%, Строит. компания +15%, кап ≤25%).
+      // Устаревшая v1.0-логика constructionMult (применялась к equipment/premises
+      // только для construction_co) удалена — она давала двойную скидку.
+      const total =
+        Math.round(
+          equipment + premises + firstMonthRent + firstMonthUtilities +
+            requiredEquipmentCost + initialResourcesCost + operatingCapital,
+        ) + capexPlan.marketTotal;
     if (moneyToNumber(s.balanceDecimal) < total) {
       return {
         ok: false,
@@ -1233,15 +1284,12 @@ const deposit: FixedDeposit = {
     const nextLevel = runtime.level + 1;
     const equipment = def.startingEquipment ?? def.fixedCosts * 2;
 
-    // Бонус проектного бюро — только для строительных бизнесов
-    const officeBonuses = getOfficeBonuses(s);
-    const isConstruction = runtime.defId === 'construction_co';
-    const constructionMult = isConstruction ? (1 - officeBonuses.constructionDiscount) : 1;
-
-    // Стоимость улучшения = equipment × ratio × level × строительный множитель
-    const cost = Math.round(
-      equipment * BALANCE.upgradeCostRatio * runtime.level * constructionMult,
-    );
+      // [§12.2] Скидка constructionDiscount — на денежно-монтажную часть CAPEX.
+      // Улучшение (equipment × ratio × level) — это стоимость оборудования,
+      // не строительный CAPEX. Скидка не применяется (устаревший v1.0 constructionMult удалён).
+      const cost = Math.round(
+        equipment * BALANCE.upgradeCostRatio * runtime.level,
+      );
 
     if (moneyToNumber(s.balanceDecimal) < cost) {
       return { ok: false, reason: `Нужно ${cost} ₽` };
@@ -1998,6 +2046,14 @@ const deposit: FixedDeposit = {
     return { ok: true };
   },
 
+  updateEnterprise: (enterpriseId, patch) => {
+    set((st) => ({
+      enterprises: st.enterprises.map((e) =>
+        e.id === enterpriseId ? { ...e, ...patch } : e,
+      ),
+    }));
+  },
+
   closeEnterprise: (enterpriseId) => {
     const s = get();
     const ent = s.enterprises.find((e) => e.id === enterpriseId);
@@ -2404,23 +2460,42 @@ const deposit: FixedDeposit = {
       ),
     }));
 
-    // Награда при завершении
-    if (result.completed) {
-      const officeBonuses = getOfficeBonuses(get());
-      const boostedReward = Math.round(
-        Number(result.contract.reward) * (1 + officeBonuses.contractBonus),
-      );
+      // Награда при завершении
+      if (result.completed) {
+        const officeBonuses = getOfficeBonuses(get());
+        const boostedReward = Math.round(
+          Number(result.contract.reward) * (1 + officeBonuses.contractBonus),
+        );
 
-      get().recordTransaction({
-        direction: 'income',
-        amount: boostedReward,
-        category: 'contract_reward',
-        description: `Контракт: ${contract.title}${officeBonuses.contractBonus > 0 ? ` (+${Math.round(officeBonuses.contractBonus * 100)}%)` : ''}`,
-        relatedEntityId: contractId,
-      });
-      set((st) => ({
-        news: [
-          {
+        get().recordTransaction({
+          direction: 'income',
+          amount: boostedReward,
+          category: 'contract_reward',
+          description: `Контракт: ${contract.title}${officeBonuses.contractBonus > 0 ? ` (+${Math.round(officeBonuses.contractBonus * 100)}%)` : ''}`,
+          relatedEntityId: contractId,
+        });
+
+        // [§11.2] Спасательный контракт выполнен → HealthIndex компании
+        // восстанавливается до RESCUE_HI_TARGET (1.05). Акции отскакивают
+        // на +50–100% при следующем tickMarketPrices (prevHI → newHI).
+        if (contract.kind === 'rescue' && contract.rescuedCompanyId) {
+          const targetCompanyId = contract.rescuedCompanyId;
+          set((st) => ({
+            marketCompanies: st.marketCompanies.map((c) => {
+              if (c.id !== targetCompanyId) return c;
+              const prevHI = c.healthIndex ?? 1.0;
+              return {
+                ...c,
+                previousHealthIndex: prevHI,
+                healthIndex: 1.05,
+              };
+            }),
+          }));
+        }
+
+        set((st) => ({
+          news: [
+            {
             id: `news_contract_${Date.now()}`,
             monthIndex: Math.floor(st.totalGameMonths),
             title: '✅ Контракт выполнен',

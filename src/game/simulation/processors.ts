@@ -40,6 +40,7 @@ import {
   settleLoanMonth,
   monthlyCreditScoreGrowth,
 } from '../finance/creditEngine';
+import { fnsAuditProcessor } from '../finance/fnsAuditProcessor';
 import { consumeMonthlyResources, withdrawFromWarehouse } from '../logistics/inventory';
 import { settleBusinessMonth } from '../business/operations';
 import { applyWalletTransaction } from '../economy/ledger';
@@ -60,6 +61,7 @@ import { BALANCE } from '../config/balance';
 import { DOMAIN_EVENT_TEMPLATES } from '../events/adapters';
 import { expireContracts } from '../contracts/contractEngine';
 import { generateContracts } from '../contracts/adapters';
+import { generateRescueContracts } from '../contracts/rescueContracts';
 import type { BusinessRuntime, Warehouse, BondPosition, Money } from '../domain/types';
 import type { WarehouseRuntime, WarehouseEvent } from '../domain/warehouseTypes';
 import { RESOURCES_BY_ID } from '../../data/resources';
@@ -81,6 +83,10 @@ import {
   accrueFundMonth,
   accrueBondMonth,
 } from '../finance/investmentEngine';
+import {
+  SAVINGS_MONTHLY_RATE,
+  computeDepositPayout,
+} from '../../data/deposits';
 import {
   FUND_DEFINITIONS_BY_ID,
   BOND_DEFINITIONS_BY_ID,
@@ -484,6 +490,31 @@ const enterpriseProcessor: MonthlyProcessor<GameState> = {
             }
           }
 
+          // [§8.2] Побочные отходы: wasteGenerated × level × partialMult.
+          // Кладём в inventory.waste. В 2c не попадают (2c итерирует только
+          // по Object.keys(prodDef.produces)), поэтому отгружаем на склад
+          // вручную ниже (E4.2). Частичный выпуск (дефицит) → пропорционально
+          // меньше отходов.
+          const wasteProduced = Math.floor(
+            (prodDef.wasteGenerated ?? 0) *
+              updated.level *
+              (anyShortage ? totalShortageRatio : 1),
+          );
+          if (wasteProduced > 0) {
+            const existingWaste = updated.inventory.waste;
+            if (existingWaste) {
+              updated.inventory.waste = {
+                ...existingWaste,
+                quantity: existingWaste.quantity + wasteProduced,
+              };
+            } else {
+              updated.inventory.waste = {
+                quantity: wasteProduced,
+                averageUnitCost: String(RESOURCES_BY_ID.waste?.basePrice ?? 0),
+              };
+            }
+          }
+
           // 2c. Распределение
           const whIdx = updated.linkedWarehouseId
             ? warehouses.findIndex((w) => w.id === updated.linkedWarehouseId)
@@ -571,6 +602,48 @@ const enterpriseProcessor: MonthlyProcessor<GameState> = {
               });
             }
           }
+
+          // [§8.2] Отгружаем waste на привязанный склад (если есть).
+          // Без склада waste накапливается в inventory.waste и «лежит под ногами».
+          // Отгружаем ВСЁ накопленное (включая прошлые месяцы), усредняя учётную цену.
+          if (updated.inventory.waste && whIdx >= 0) {
+            const wasteItem = updated.inventory.waste;
+            const wh = warehouses[whIdx];
+            const existingWhWaste = wh.items.waste;
+            if (existingWhWaste) {
+              const newQty = existingWhWaste.quantity + wasteItem.quantity;
+              const oldCost =
+                Number(existingWhWaste.averageUnitCost) * existingWhWaste.quantity;
+              const addCost =
+                Number(wasteItem.averageUnitCost) * wasteItem.quantity;
+              wh.items.waste = {
+                ...existingWhWaste,
+                quantity: newQty,
+                averageUnitCost: String(
+                  newQty > 0
+                    ? (oldCost + addCost) / newQty
+                    : wasteItem.averageUnitCost,
+                ),
+              };
+            } else {
+              wh.items.waste = {
+                resourceId: 'waste',
+                quantity: wasteItem.quantity,
+                averageUnitCost: wasteItem.averageUnitCost,
+              };
+            }
+            journal.push({
+              id: `ledger-waste-ship-${ent.id}-${month}-${Date.now()}`,
+              monthIndex: month,
+              accountId: `enterprise:${ent.id}`,
+              direction: 'income',
+              category: 'internal_transfer',
+              amount: '0',
+              description: `${def.name}: отгружено ${wasteItem.quantity} кг отходов на склад`,
+              relatedEntityId: ent.id,
+            });
+            delete updated.inventory.waste;
+          }
         }
       }
 
@@ -587,13 +660,13 @@ const enterpriseProcessor: MonthlyProcessor<GameState> = {
       const maintenanceNum = Number(updated.monthlyMaintenance ?? '0');
       const opexTotal = rentNum + utilitiesNum + maintenanceNum;
       
-      // Выручка = изменение кассы от продаж (шаг 2c уже начислил)
-      // Сырьё = изменение кассы от закупок (шаг 2a уже списал)
-      // Для точного P&L нужно хранить отдельный счётчик, но пока оцениваем
-      
-      // Упрощённая оценка: EBIT = выручка по базе × уровень × спрос − все расходы
-      const baseRevenueEstimate = Number(def.baseRevenue) * updated.level * updated.demandMultiplier;
-      const ebit = Math.max(0, baseRevenueEstimate - payrollCost - opexTotal);
+      // GDD §7.1: честный EBIT = фактическая выручка − сырьё − ФОТ − аренда − ЖКХ − обслуживание.
+      // Выручка и закупки уже посчитаны в шагах 2a и 2c (totalSalesRevenue, totalPurchaseCost).
+      // baseRevenue больше не используется (§7.1 [УТВЕРЖДЕНО]).
+      const ebit = Math.max(
+        0,
+        totalSalesRevenue - totalPurchaseCost - payrollCost - opexTotal,
+      );
       const tax = ebit * updated.taxRate;
       
       // Списываем только налог (остальное уже списано в шагах 1 и 2)
@@ -1406,7 +1479,15 @@ const businessesProcessor: MonthlyProcessor<GameState> = {
             : business.demandMultiplier * sectorDemand * competitorDemand *
               globalDemandBonus * sectorRevenueBonus * staffingMultiplier,
           productivityMultiplier: efficiency,
-          taxRate: business.taxRate * taxMultiplier,
+          // [§9.3 + §12.2] Налоговый режим:
+          //   - Белый: полная ставка × (1 − officeBonuses.taxReduction).
+          //   - Оптимизация: −30% (multiplier 0.70), затем × (1 − taxReduction).
+          //     Мультипликативно: (1−0.30)×(1−0.15) = 0.595 → снижение 40.5%.
+          //     Кап 45% уже применён в getOfficeBonuses (result.taxReduction ≤ 0.45).
+          taxRate:
+            business.taxRegime === 'optimization'
+              ? business.taxRate * 0.7 * taxMultiplier
+              : business.taxRate * taxMultiplier,
         },
         {
           supplied,
@@ -1431,7 +1512,23 @@ const businessesProcessor: MonthlyProcessor<GameState> = {
         (e) => e.businessId === business.id && e.role === 'accountant',
       );
       settlement.business.compliance = hasAccountant ? 0.95 : 0.5;
-      updatedBusinesses.push({ ...settlement.business, demandRatio });
+
+      // [§9.3] Сэкономленный налог за этот месяц.
+      // В оптимизации settlement.tax уже = 50% от белого → сэкономлено ровно столько же.
+      const taxSavedThisMonth =
+        business.taxRegime === 'optimization' ? Number(settlement.tax) : 0;
+      const taxSavingsHistory = [
+        ...(business.taxSavingsHistory ?? []),
+        taxSavedThisMonth,
+      ].slice(-6);
+
+      updatedBusinesses.push({
+        ...settlement.business,
+        demandRatio,
+        taxRegime: business.taxRegime ?? 'white',
+        fnsAttentionIndex: business.fnsAttentionIndex ?? 0,
+        taxSavingsHistory,
+      });
 
       // #17: 3 месяца простоя → сотрудники увольняются
       if (settlement.shouldDismissStaff && business.status !== 'closed') {
@@ -1926,10 +2023,10 @@ const investmentProcessor: MonthlyProcessor<GameState> = {
     }));
 
     // ── ВКЛАДЫ (order 35, внутри investmentProcessor) ──────────
-    // 1. Накопительный счёт: +2% в месяц от остатка.
+    // 1. [§10.2] Накопительный счёт: ставка SAVINGS_MONTHLY_RATE (0.3%/мес).
     let savingsBalance = state.savingsBalance ?? '0';
     if (Number(savingsBalance) > 0) {
-      const interest = Number(savingsBalance) * 0.02;
+      const interest = Number(savingsBalance) * SAVINGS_MONTHLY_RATE;
       savingsBalance = String(Number(savingsBalance) + interest);
       journal.push({
         id: `ledger-savings-interest-${month}-${Date.now()}`,
@@ -1942,12 +2039,17 @@ const investmentProcessor: MonthlyProcessor<GameState> = {
       });
     }
 
-    // 2. Срочные вклады: monthsLeft -= 1. На 0 — зачисляем тело + %.
+    // 2. [§10.2] Срочные вклады: monthsLeft -= 1. На 0 — зачисляем тело + %.
+    // Простой процент: amount × (1 + rate × termMonths).
     const remainingDeposits: typeof state.fixedDeposits = [];
     for (const dep of state.fixedDeposits ?? []) {
       const monthsLeft = dep.monthsLeft - 1;
       if (monthsLeft <= 0) {
-        const payout = Number(dep.amount) * Math.pow(1 + dep.monthlyRate, dep.termMonths);
+        const payout = computeDepositPayout(
+          Number(dep.amount),
+          dep.monthlyRate,
+          dep.termMonths,
+        );
         const tx = applyWalletTransaction({
           balance: balanceDecimal,
           amount: String(Math.round(payout)),
@@ -2094,7 +2196,7 @@ const contractsProcessor: MonthlyProcessor<GameState> = {
     let contracts = expireContracts(state.contracts ?? [], month);
     let news = state.news ?? [];
 
-    // Генерировать новые, если доступных меньше 3
+    // ── Обычные контракты: генерировать, если доступных меньше 3 ──
     const availableCount = contracts.filter((c) => c.status === 'available').length;
     if (availableCount < 3) {
       const fresh = generateContracts(month, 2);
@@ -2108,6 +2210,31 @@ const contractsProcessor: MonthlyProcessor<GameState> = {
             title: `📋 Новый контракт: ${nc.title}`,
             body: nc.description,
             companyId: nc.clientCompanyId,
+            category: 'contract',
+          },
+          ...news,
+        ];
+      }
+    }
+
+    // ── [§11.2] Спасательные контракты для компаний с упавшим HealthIndex ──
+    // Триггер: HI < 0.70 (см. RESCUE_HI_THRESHOLD в health.ts).
+    // Один rescue-контракт на компанию, cap общий = 40 (30 обычных + 10 rescue).
+    const rescue = generateRescueContracts(
+      state.marketCompanies ?? [],
+      contracts,
+      month,
+    );
+    if (rescue.length > 0) {
+      contracts = [...rescue, ...contracts].slice(0, 40);
+      for (const rc of rescue) {
+        news = [
+          {
+            id: `news_rescue_${rc.id}`,
+            monthIndex: month,
+            title: rc.title,   // уже с эмодзи 🚨
+            body: rc.description,
+            companyId: rc.clientCompanyId,
             category: 'contract',
           },
           ...news,
@@ -2172,6 +2299,7 @@ export const MONTHLY_PROCESSORS: MonthlyProcessor<GameState>[] = [
   competitorProcessor,
   enterpriseProcessor,
   businessesProcessor,
+  fnsAuditProcessor,           // [§9.3] order 22 — сразу после businesses
   warehouseProcessor,
   warehousePayrollProcessor,
   fleetProcessor,

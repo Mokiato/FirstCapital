@@ -35,7 +35,7 @@ export default function ShopScreen() {
   );
 
   const filteredResources = useMemo(() => {
-    const base = RESOURCES.filter((r) => r.group !== 'equipment' && r.group !== 'food');
+const base = RESOURCES.filter((r) => r.group !== 'equipment');
     if (group === 'all') return base;
     return base.filter((r) => r.group === group);
   }, [group]);

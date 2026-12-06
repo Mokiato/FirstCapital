@@ -17,7 +17,7 @@ import { GameOverScreen } from './screens/GameOverScreen';
 export default function App() {
   const [tab, setTab] = useState<Tab>('office');
   const [booting, setBooting] = useState(true);
-    useEffect(() => {
+  useEffect(() => {
     const handler = (e: Event) => {
       const custom = e as CustomEvent<string>;
       if (custom.detail) setTab(custom.detail as Tab);
@@ -25,6 +25,24 @@ export default function App() {
     window.addEventListener('firstcapital:navigate', handler);
     return () => window.removeEventListener('firstcapital:navigate', handler);
   }, []);
+
+  // [UX] Пробел завершает игровой месяц. Игнорируем, если фокус в input/textarea/select
+  // или в contentEditable (модалки с вводом суммы не должны закрывать месяц).
+  useEffect(() => {
+    const handleSpace = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      const tag = target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return;
+      e.preventDefault();
+      const s = useGameStore.getState();
+      if (!s.gameOver) s.endTurn();
+    };
+    window.addEventListener('keydown', handleSpace);
+    return () => window.removeEventListener('keydown', handleSpace);
+  }, []);
+
   const [settingsOpen, setSettingsOpen] = useState(false);
   // GDD v2.0 §3.1: время пошаговое. Ход делает кнопка «Завершить месяц»
   // (endTurn в gameStore): закрытие месяца → новый месяц → тик рынка.

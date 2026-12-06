@@ -5,6 +5,11 @@ import { PRODUCTIONS } from '../data/productions';
 import { formatMoney } from '../game/domain/money';
 import { getNpcUnitPrice } from '../game/economy/pricing';
 import { getOfficeBonuses } from '../game/selectors';
+import {
+  buildCapexPlan,
+  getCapexPackage,
+  getCapexDiscount,
+} from '../game/economy/capex';
 export function OpenProductionModal({
   premisesId,
   onClose,

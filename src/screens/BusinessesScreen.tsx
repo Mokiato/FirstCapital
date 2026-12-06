@@ -118,9 +118,10 @@ export default function BusinessesScreen() {
       {sub === 'open' && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {availableDefs.map((def) => {
-            const locked = level < def.unlockLevel;
-            return (
-              <div key={def.id} className={`border border-[#D8D0C4] bg-[#F4F1EA] p-5 flex flex-col justify-between ${locked ? 'opacity-50' : ''}`}>
+              // [UX] Все бизнесы открыты с первого хода. Оставили бейдж «🔓» для визуальной чистоты.
+              const locked = false;
+              return (
+                <div key={def.id} className="border border-[#D8D0C4] bg-[#F4F1EA] p-5 flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <div className="font-bold text-lg text-[#332B2B]">{def.name}</div>
@@ -140,17 +141,12 @@ export default function BusinessesScreen() {
                   </div>
                 </div>
                 
-                <button
-                  disabled={locked}
-                  onClick={() => setOpenDefId(def.id)}
-                  className={`mt-6 w-full py-2 font-mono text-sm font-bold transition ${
-                    locked 
-                      ? 'bg-[#D8D0C4] text-[#776E64] cursor-not-allowed' 
-                      : 'bg-[#8B5A3C] text-white hover:bg-[#73482F]'
-                  }`}
-                >
-                  {locked ? `ОТКРОЕТСЯ НА УР. ${def.unlockLevel}` : 'ОТКРЫТЬ'}
-                </button>
+                  <button
+                    onClick={() => setOpenDefId(def.id)}
+                    className="mt-6 w-full py-2 font-mono text-sm font-bold transition bg-[#8B5A3C] text-white hover:bg-[#73482F]"
+                  >
+                    ОТКРЫТЬ
+                  </button>
               </div>
             );
           })}

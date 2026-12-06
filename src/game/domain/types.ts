@@ -39,6 +39,11 @@ export interface MarketCompany {
 
   competitorEligible: boolean;
   isActiveCompetitor: boolean;
+
+  /** [§11.1] HealthIndex ∈ [0.35; 1.60]. Default 1.0. */
+  healthIndex?: number;
+  /** [§11.1] HI на прошлый тик — для расчёта прироста цены. */
+  previousHealthIndex?: number;
 }
 
 export interface StockPosition {
@@ -95,6 +100,9 @@ export interface Warehouse {
 
 export type BusinessStatus = 'operating' | 'stopped' | 'closed';
 
+/** [§9.3] Налоговый режим бизнеса игрока. */
+export type TaxRegime = 'white' | 'optimization';
+
 export interface BusinessRuntime {
   id: Id;
   /** Ссылка на BusinessDef из data/businesses.ts */
@@ -143,7 +151,15 @@ export interface BusinessRuntime {
   /** Насколько бизнес «чист» перед налоговой. 0..1. Заглушка под будущую налоговую. */
   compliance?: number;
   /** Доля удовлетворения B2C-спроса в последнем месяце: 1 = полный, <1 = дефицит. */
-  demandRatio?: number;}
+  demandRatio?: number;
+
+  /** [§9.3] Налоговый режим. Default: 'white'. */
+  taxRegime?: TaxRegime;
+  /** [§9.3] Индекс внимания ФНС, 0..1. Порог проверки: 0.40. Default: 0. */
+  fnsAttentionIndex?: number;
+  /** [§9.3] История сэкономленного налога за последние 6 мес, ₽. */
+  taxSavingsHistory?: number[];
+}
 
 /** Управляющий персонал — не более 1 на бизнес. */
 export const MANAGEMENT_ROLES = [
@@ -292,19 +308,29 @@ export interface ContractRuntime {
   deadlineMonth: number;
 
   status: ContractStatus;
+
+  /** [§11.2] 'rescue' — срочный лот для компании с упавшим HealthIndex. */
+  kind?: 'normal' | 'rescue';
+  /** [§11.2] ID компании, чей HealthIndex спасается. Только для kind='rescue'. */
+  rescuedCompanyId?: Id;
+  /** [§11.2] HI компании на момент генерации rescue-контракта — для UI «отскок». */
+  rescuedHealthBefore?: number;
 }
 
 export type LoanStatus =
   | 'active'
   | 'paid'
   | 'defaulted';
-/** Срочный вклад: деньги заблокированы на N месяцев. */
+import type { DepositTermMonths } from '../../data/deposits';
+
+/** [§10.2] Срочный вклад: тело + простой процент в конце срока. */
 export interface FixedDeposit {
   id: string;
   amount: Money;
-  termMonths: number;
+  /** Только 3 | 6 | 12 — см. DEPOSIT_RATES_BY_TERM. */
+  termMonths: DepositTermMonths;
   monthsLeft: number;
-  /** Месячная ставка с капитализацией (0.005 = 0.5% в месяц). */
+  /** Ставка из DEPOSIT_RATES_BY_TERM (0.005 / 0.007 / 0.009). */
   monthlyRate: number;
 }
 export interface LoanRuntime {
@@ -331,10 +357,11 @@ export interface FundDefinition {
   name: string;
 
   /**
-   * Годовая ожидаемая доходность в долях:
-   * 0.08 означает 8% годовых.
+   * [§3.1] Ожидаемая МЕСЯЧНАЯ доходность в долях:
+   * 0.008 означает 0.8% в месяц.
+   * Источник — data/finance.ts: FundDef.monthlyYield (без преобразований).
    */
-  annualYield: number;
+  monthlyYield: number;
 
   /**
    * Максимальное ожидаемое случайное колебание за месяц.

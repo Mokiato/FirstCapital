@@ -9,7 +9,13 @@ export function acceptContract(contract: ContractRuntime, currentMonth: number):
 }
 
 export function deliverContractGoods(input: {
-  contract: ContractRuntime; warehouse: Warehouse; requestedQuantity: number; currentMonth: number; balance: Money;
+  contract: ContractRuntime;
+  warehouse: Warehouse;
+  requestedQuantity: number;
+  currentMonth: number;
+  balance: Money;
+  /** [§12.2] Бонус к награде от Юр.бюро (+10%) и Лаб.качества (+5%). */
+  contractBonus?: number;
 }): { ok: true; contract: ContractRuntime; warehouse: Warehouse; balance: Money; deliveredNow: number; completed: boolean } | { ok: false; reason: string; contract: ContractRuntime; warehouse: Warehouse; balance: Money } {
   const { contract } = input;
   if (contract.status !== 'active') return { ok: false, reason: 'Контракт не активен.', contract, warehouse: input.warehouse, balance: input.balance };
@@ -22,6 +28,9 @@ export function deliverContractGoods(input: {
   const deliveredQuantity = contract.deliveredQuantity + quantity;
   const completed = deliveredQuantity >= contract.requiredQuantity;
   const nextContract: ContractRuntime = { ...contract, deliveredQuantity, status: completed ? 'completed' : 'active' };
+
+  // [§12.2] Награда начисляется в store.ts (deliverContract) с учётом contractBonus.
+  // Возвращаемый balance НЕ используется вызывающим кодом — оставлен для обратной совместимости.
   const nextBalance = completed ? moneyAdd(input.balance, contract.reward) : input.balance;
   return { ok: true, contract: nextContract, warehouse: removal.warehouse, balance: nextBalance, deliveredNow: quantity, completed };
 }

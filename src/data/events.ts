@@ -2,10 +2,9 @@
 // src/data/events.ts
 
 export type EventType =
-  | 'raw_price_spike' | 'demand_boom' | 'inspection' | 'logistics_strike'
+  | 'raw_price_spike' | 'demand_boom' | 'logistics_strike'
   | 'npc_success' | 'npc_fail' | 'seasonal_demand' | 'resource_shortage'
-  | 'tax_audit' | 'festival' | 'employee_poach' | 'credit_downgrade'
-  | 'oil_shock' | 'cat_barista' | 'heat_wave' | 'bread_meme' | 'container_stuck'
+  | 'festival' | 'employee_poach' | 'credit_downgrade'  | 'oil_shock' | 'cat_barista' | 'heat_wave' | 'bread_meme' | 'container_stuck'
   | 'traffic_cleared' | 'logistics_tariffs' | 'energy_tariffs' | 'truck_stuck'
   | 'retail_closing' | 'factory_second_shift' | 'cat_conveyor' | 'bank_limits'
   | 'construction_prices' | 'grain_export' | 'courier_record' | 'office_workshops'
@@ -25,13 +24,13 @@ export interface EventTemplate {
 export const EVENT_TEMPLATES: EventTemplate[] = [
   { id: 'raw_price_spike',  name: 'Скачок цен на сырьё',      description: '+20–40% к цене ресурса',           durationMonths: [1, 3], effects: 'Цены ресурсов растут',                    playerActions: ['Закупиться заранее', 'Переждать'] },
   { id: 'demand_boom',      name: 'Рост спроса на категорию', description: '+25% к выручке сектора',           durationMonths: [1, 2], effects: 'Выручка сектора растёт',                  playerActions: ['Расширить склад', 'Повысить цены'] },
-  { id: 'inspection',       name: 'Проверка предприятия',     description: 'Штраф при нарушениях',              durationMonths: [1, 1], effects: 'Проверка',                                playerActions: ['Назначить управляющего', 'Найм юриста'] },
+  // [§13.2] УДАЛЕНО: детерминированная проверка → fnsAuditProcessor.ts
   { id: 'logistics_strike', name: 'Забастовка логистов',      description: '+50% к стоимости доставки',         durationMonths: [1, 1], effects: 'Доставка дороже',                         playerActions: ['Свой транспорт', 'Свой логист'] },
   { id: 'npc_success',      name: 'Успех NPC-компании',       description: 'Её акции +15%',                     durationMonths: [1, 1], effects: 'Акции растут',                            playerActions: ['Продать на пике', 'Держать'] },
   { id: 'npc_fail',         name: 'Провал NPC-компании',      description: 'Её акции −20%',                     durationMonths: [1, 1], effects: 'Акции падают',                            playerActions: ['Купить на падении', 'Пропустить'] },
   { id: 'seasonal_demand',  name: 'Сезонный спрос',           description: '+30% к выручке отдельных бизнесов', durationMonths: [1, 2], effects: 'Спрос растёт',                            playerActions: ['Сделать запас', 'Принять контракт'] },
   { id: 'resource_shortage', name: 'Временный дефицит',       description: 'Ресурс недоступен частично',        durationMonths: [1, 1], effects: 'Ресурс пропадает с рынка',                playerActions: ['Использовать склад', 'Переждать'] },
-  { id: 'tax_audit',        name: 'Налоговая проверка',       description: 'Доп. налог 5–10%',                  durationMonths: [1, 1], effects: 'Доп. налог',                              playerActions: ['Бухгалтер снижает риск', 'Заплатить'] },
+  // [§9.3 + §13.2] УДАЛЕНО: детерминированная проверка → fnsAuditProcessor.ts
   { id: 'festival',         name: 'Городской фестиваль',      description: 'Спрос на еду/развлечения +40%',     durationMonths: [1, 1], effects: 'Спрос растёт',                            playerActions: ['Повысить цены', 'Сделать запас'] },
   { id: 'employee_poach',   name: 'Переманивание сотрудника', description: 'Риск ухода управленца',             durationMonths: [1, 1], effects: 'Сотрудник может уйти',                    playerActions: ['Повысить зарплату', 'Найти замену'] },
   { id: 'credit_downgrade', name: 'Ужесточение кредитования', description: '+2% к ставке',                      durationMonths: [2, 2], effects: 'Кредиты дороже',                          playerActions: ['Не брать кредит', 'Погасить досрочно'] },

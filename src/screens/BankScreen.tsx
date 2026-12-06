@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useGameStore } from '../game/store';
 import { formatMoney } from '../game/domain/money';
+import { DEPOSIT_TERMS, computeDepositPayout } from '../data/deposits';
 import { LoanPanel } from '../components/LoanPanel';
+import { toast } from 'sonner';
 
 export default function BankScreen() {
   const creditScore = useGameStore((s) => s.creditScore);
@@ -10,6 +12,7 @@ export default function BankScreen() {
   const applyForLoan = useGameStore((s) => s.applyForLoan);
   const repayLoanEarly = useGameStore((s) => s.repayLoanEarly);
   const getMonthlyProfit = useGameStore((s) => s.getMonthlyProfit);
+  const getPlayerCapital = useGameStore((s) => s.getPlayerCapital);
   const getCreditRatingCoefficient = useGameStore((s) => s.getCreditRatingCoefficient);
   const cash = useGameStore((s) => s.balance);
 
@@ -59,8 +62,16 @@ export default function BankScreen() {
               creditScore={creditScore}
               monthlyProfit={getMonthlyProfit()}
               ratingCoefficient={getCreditRatingCoefficient()}
+              netWorth={Number(getPlayerCapital())}
               activeLoan={activeLoan}
-              onApply={(amount, termMonths) => applyForLoan(Number(amount), termMonths)}
+              onApply={(amount, termMonths) => {
+                const res = applyForLoan(Number(amount), termMonths);
+                if (!res.ok) {
+                  toast.error(res.reason ?? 'Не удалось оформить кредит');
+                } else {
+                  toast.success('Кредит оформлен');
+                }
+              }}
               onRepayEarly={() => repayLoanEarly()}
             />
           </div>
@@ -155,9 +166,11 @@ function DepositsPanel() {
           onChange={(e) => setTerm(Number(e.target.value))}
           className="border border-[#D8D0C4] bg-[#FBF9F4] px-3 py-2 font-mono text-sm text-[#332B2B] outline-none focus:border-[#8B5A3C]"
         >
-          <option value={3}>3 мес (+10%)</option>
-          <option value={6}>6 мес (+25%)</option>
-          <option value={12}>12 мес (+60%)</option>
+{DEPOSIT_TERMS.map(({ months, rate }) => (
+  <option key={months} value={months}>
+    {months} мес (+{((computeDepositPayout(1, rate, months) - 1) * 100).toFixed(1)}%)
+  </option>
+))}
         </select>
         <button
           onClick={() => openFixedDeposit(Number(amount), term)}

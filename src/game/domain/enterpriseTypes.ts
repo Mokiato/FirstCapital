@@ -41,6 +41,13 @@ export interface EnterpriseRuntime {
    * Остаток (произведено − склад − продажа) → авто-продажа.
    */
   productionDistribution?: Record<string, { toWarehouse: number; toSell: number }>;
-    /** ID склада, к которому привязано предприятие (для отгрузки продукции). */
+  /** ID склада, к которому привязано предприятие (для отгрузки продукции). */
   linkedWarehouseId?: string;
+
+  /** [§8.2] Износ оборудования 0–100%. 0 = новое, 100 = полный износ. */
+  wear?: number;
+  /** [§8.2] Страховка активна. 0.4%/мес от стоимости оборудования. */
+  insured?: boolean;
+  /** [§8.2] Месяц последней поломки (cooldown 6 мес до следующей). */
+  lastBreakdownMonth?: number;
 }

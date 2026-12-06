@@ -59,7 +59,7 @@ export const WorkCard: React.FC<{ onOpenJobMarket: () => void }> = ({ onOpenJobM
           {nextLevel && (
             <div>
               <div className="flex justify-between font-mono text-xs text-[#776E64] mb-1 uppercase tracking-widest">
-                <span>До повышения</span>
+                <span>Ур. {(prog?.stageIndex ?? 0) + 1} · До повышения</span>
                 <span>{prog?.experience} / {((prog?.stageIndex ?? 0) + 1) * 100} XP</span>
               </div>
               <div className="h-1 w-full bg-[#D8D0C4]">

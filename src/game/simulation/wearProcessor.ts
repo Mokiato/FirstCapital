@@ -1,16 +1,16 @@
 // src/game/simulation/wearProcessor.ts
-// GDD v2.0 §8.2: Износ оборудования и страхование
+// GDD v2.0 §8.2: износ оборудования и страхование
 // - Износ растёт на 2–5%/мес (зависит от типа предприятия)
 // - При износе >70% риск поломки 4–8%/мес
 // - Поломка: ущерб 3–6% от стоимости оборудования, простой 1 месяц
 // - Инженерный сервис: −20% к вероятности и ущербу
-// - Страхование: 0.4%/мес от стоимости, покрывает поломки полностью
-// - Страховое бюро: +20% покрытия (до 90% при ЧП)
+// - Страхование: 0.4%/мес от стоимости, покрывает поломки
+// - Страховое бюро: +20% покрытия (до 90%)
 
 import type { MonthlyProcessor } from './monthlyKernel';
-import type { GameState } from './types';
-import { PRODUCTIONS_BY_ID } from '../data/productions';
-import { OFFICE_COMPANIES_BY_ID } from '../data/officeCompanies';
+import type { GameState } from '../store';
+import { PRODUCTIONS_BY_ID } from '../../data/productions';
+import { OFFICE_COMPANIES_BY_ID } from '../../data/officeCompanies';
 import { getOfficeBonuses } from '../selectors';
 
 // Коэффициенты износа по типам предприятий
@@ -53,7 +53,7 @@ export const wearProcessor: MonthlyProcessor<GameState> = {
   id: 'wear',
   order: 13, // Перед enterpriseProcessor (14)
   run: (state, month) => {
-    const journal = [...(state.journal || [])];
+    const journal = [...state.financeJournal];
     const bonuses = getOfficeBonuses(state);
 
     // Инженерный сервис: −20% к вероятности и ущербу
@@ -61,12 +61,12 @@ export const wearProcessor: MonthlyProcessor<GameState> = {
     const breakdownProbMult = hasEngineeringService ? 0.8 : 1.0;
     const damageMult = hasEngineeringService ? 0.8 : 1.0;
 
-    // Страховое бюро: +20% покрытия (до 90%)
-    const hasInsuranceBureau = bonuses.insuranceCoverage > 0;
+    // Страховое бюро: +20% покрытия (70% → 90%)
+    const hasInsuranceBureau = bonuses.insuranceDiscount > 0;
     const insuranceCoverage = hasInsuranceBureau ? 0.90 : 0.70;
 
     const updatedEnterprises = state.enterprises.map((ent) => {
-      if (ent.status !== 'active') return ent;
+      if (ent.status !== 'operating') return ent;
 
       const def = PRODUCTIONS_BY_ID[ent.defId] || OFFICE_COMPANIES_BY_ID[ent.defId];
       if (!def) return ent;
@@ -79,39 +79,42 @@ export const wearProcessor: MonthlyProcessor<GameState> = {
 
       // 2. Страхование: списываем 0.4%/мес от стоимости оборудования
       if (updated.insured) {
-        const insuranceCost = Math.round(def.equipmentCost * 0.004);
+        const insuranceCost = Math.round(def.startingEquipment * 0.004);
         if (Number(updated.cashBalance) >= insuranceCost) {
           updated.cashBalance = String(Number(updated.cashBalance) - insuranceCost);
           journal.push({
             id: `insurance-${ent.id}-${month}`,
             monthIndex: month,
-            entityId: ent.id,
-            type: 'expense',
+            accountId: `enterprise:${ent.id}`,
+            direction: 'expense',
             category: 'insurance',
-            amount: insuranceCost,
+            amount: String(insuranceCost),
             description: `Страхование ${def.name}`,
+            relatedEntityId: ent.id,
           });
         } else {
-          // Не хватает денег — страхование отключается
+          // Не хватает денег — страховка отключается
           updated.insured = false;
           journal.push({
             id: `insurance-disabled-${ent.id}-${month}`,
             monthIndex: month,
-            entityId: ent.id,
-            type: 'info',
+            accountId: `enterprise:${ent.id}`,
+            direction: 'expense',
             category: 'insurance',
-            amount: 0,
+            amount: '0',
             description: `Страхование ${def.name} отключено (недостаточно средств)`,
+            relatedEntityId: ent.id,
           });
         }
       }
 
       // 3. Поломка (риск 4–8%/мес при износе >70%)
-      if (updated.wear > 70 && month - (updated.lastBreakdownMonth || -6) >= 6) {
+      if ((updated.wear ?? 0) > 70 && month - (updated.lastBreakdownMonth ?? -6) >= 6) {
         const breakdownProb = BASE_BREAKDOWN_PROBABILITY * breakdownProbMult;
         if (Math.random() < breakdownProb) {
-          const damagePct = BREAKDOWN_DAMAGE_MIN + Math.random() * (BREAKDOWN_DAMAGE_MAX - BREAKDOWN_DAMAGE_MIN);
-          const damage = Math.round(def.equipmentCost * damagePct * damageMult);
+          const damagePct =
+            BREAKDOWN_DAMAGE_MIN + Math.random() * (BREAKDOWN_DAMAGE_MAX - BREAKDOWN_DAMAGE_MIN);
+          const damage = Math.round(def.startingEquipment * damagePct * damageMult);
           updated.lastBreakdownMonth = month;
 
           if (updated.insured) {
@@ -124,11 +127,12 @@ export const wearProcessor: MonthlyProcessor<GameState> = {
               journal.push({
                 id: `breakdown-insured-${ent.id}-${month}`,
                 monthIndex: month,
-                entityId: ent.id,
-                type: 'expense',
+                accountId: `enterprise:${ent.id}`,
+                direction: 'expense',
                 category: 'repair',
-                amount: outOfPocket,
+                amount: String(outOfPocket),
                 description: `Поломка ${def.name} (страховка покрыла ${covered} ₽)`,
+                relatedEntityId: ent.id,
               });
             } else {
               // Не хватает на ремонт — простой
@@ -136,11 +140,12 @@ export const wearProcessor: MonthlyProcessor<GameState> = {
               journal.push({
                 id: `breakdown-stopped-${ent.id}-${month}`,
                 monthIndex: month,
-                entityId: ent.id,
-                type: 'warning',
+                accountId: `enterprise:${ent.id}`,
+                direction: 'expense',
                 category: 'repair',
-                amount: outOfPocket,
+                amount: String(outOfPocket),
                 description: `Поломка ${def.name} — предприятие остановлено (недостаточно средств на ремонт)`,
+                relatedEntityId: ent.id,
               });
             }
           } else {
@@ -150,11 +155,12 @@ export const wearProcessor: MonthlyProcessor<GameState> = {
               journal.push({
                 id: `breakdown-uninsured-${ent.id}-${month}`,
                 monthIndex: month,
-                entityId: ent.id,
-                type: 'expense',
+                accountId: `enterprise:${ent.id}`,
+                direction: 'expense',
                 category: 'repair',
-                amount: damage,
+                amount: String(damage),
                 description: `Поломка ${def.name} (ремонт)`,
+                relatedEntityId: ent.id,
               });
             } else {
               // Не хватает на ремонт — простой
@@ -162,17 +168,18 @@ export const wearProcessor: MonthlyProcessor<GameState> = {
               journal.push({
                 id: `breakdown-stopped-uninsured-${ent.id}-${month}`,
                 monthIndex: month,
-                entityId: ent.id,
-                type: 'warning',
+                accountId: `enterprise:${ent.id}`,
+                direction: 'expense',
                 category: 'repair',
-                amount: damage,
+                amount: String(damage),
                 description: `Поломка ${def.name} — предприятие остановлено (недостаточно средств на ремонт)`,
+                relatedEntityId: ent.id,
               });
             }
           }
 
           // Ремонт снижает износ на 30%
-          updated.wear = Math.max(0, updated.wear - 30);
+          updated.wear = Math.max(0, (updated.wear ?? 0) - 30);
         }
       }
 
@@ -182,7 +189,7 @@ export const wearProcessor: MonthlyProcessor<GameState> = {
     return {
       ...state,
       enterprises: updatedEnterprises,
-      journal,
+      financeJournal: journal,
     };
   },
 };

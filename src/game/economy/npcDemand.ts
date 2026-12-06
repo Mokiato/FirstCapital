@@ -12,7 +12,6 @@ const DEFAULT_BY_GROUP: Record<ResourceGroup, number> = {
   industrial: 5_000,
   fuel: 100_000,
   equipment: 100,
-  food: 1_000,
 };
 
 /** Индивидуальные переопределения (если нужны). */
@@ -29,7 +28,11 @@ const OVERRIDES: Record<string, number> = {
 export function getNpcMonthlyDemand(resourceId: string): number {
   const def = RESOURCES_BY_ID[resourceId];
   if (!def) return 0;
-  if (def.npcMonthlyDemand !== undefined) return def.npcMonthlyDemand;
+  // [§6.2–6.3] Общий спрос NPC = сумма B2B- и B2C-каналов.
+  // Все каналы продажи (×0.7, ×0.4, ручная) делят этот лимит.
+  const b2b = def.npcB2BDemand ?? 0;
+  const b2c = def.npcB2CDemand ?? 0;
+  if (b2b > 0 || b2c > 0) return b2b + b2c;
   if (OVERRIDES[resourceId] !== undefined) return OVERRIDES[resourceId];
   return DEFAULT_BY_GROUP[def.group] ?? 5_000;
 }

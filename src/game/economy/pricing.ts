@@ -47,7 +47,19 @@ export function getProcurementDiscount(raw: number): number {
 
 /** Канал 1: закупка у NPC, 1.00 × P_market × (1 − скидка), без доставки. */
 export function getNpcUnitPrice(resourceId: string, ctx: PriceContext, discount = 0): number {
-  return getMarketPrice(resourceId, ctx) * CHANNEL.npcBuy * (1 - getProcurementDiscount(discount));
+  const res = RESOURCES_BY_ID[resourceId];
+  const procDiscount = getProcurementDiscount(discount);
+  const withDiscount = getMarketPrice(resourceId, ctx) * CHANNEL.npcBuy * (1 - procDiscount);
+
+  // [§12.2] Совокупная скидка (ивент + офис) на цену NPC ≤ 20%.
+  // floor = базовая цена × marketIndex × 0.80 — считаем от «списочной» цены
+  // (без eventMult), чтобы event-скидки не суммировались с офисными сверх cap.
+  // При росте цены (eventMult > 1) floor не срабатывает — цена идёт как есть.
+  if (!res || res.basePrice <= 0) return withDiscount;
+  const marketIndex = ctx.marketIndex ?? 1;
+  const floorPrice = res.basePrice * marketIndex * 0.80;
+
+  return Math.max(floorPrice, withDiscount);
 }
 
 /** Канал 3: плановая оптовая продажа B2B. */

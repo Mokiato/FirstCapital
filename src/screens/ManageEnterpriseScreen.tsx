@@ -1,10 +1,10 @@
 // src/screens/ManageEnterpriseScreen.tsx
 import { useState } from 'react';
-import { useGameStore } from '../store';
+import { useGameStore } from '../game/store';
 import { formatMoney } from '../utils/format';
 import { PRODUCTIONS_BY_ID } from '../data/productions';
 import { OFFICE_COMPANIES_BY_ID } from '../data/officeCompanies';
-import { getOfficeBonuses } from '../selectors';
+import { getOfficeBonuses } from '../game/selectors';
 
 export function ManageEnterpriseScreen() {
   const enterprises = useGameStore((s) => s.enterprises);
@@ -15,7 +15,7 @@ export function ManageEnterpriseScreen() {
   const selected = enterprises.find((e) => e.id === selectedId);
 
   const hasEngineeringService = bonuses.breakdownReduction > 0;
-  const hasInsuranceBureau = bonuses.insuranceCoverage > 0;
+  const hasInsuranceBureau = bonuses.insuranceDiscount > 0;
 
   const toggleInsurance = (id: string) => {
     const ent = enterprises.find((e) => e.id === id);
@@ -35,9 +35,10 @@ export function ManageEnterpriseScreen() {
             const def = PRODUCTIONS_BY_ID[ent.defId] || OFFICE_COMPANIES_BY_ID[ent.defId];
             if (!def) return null;
 
+            const entWear = ent.wear ?? 0;
             const wearColor =
-              ent.wear < 30 ? 'text-green-600' :
-              ent.wear < 70 ? 'text-yellow-600' :
+              entWear < 30 ? 'text-green-600' :
+              entWear < 70 ? 'text-yellow-600' :
               'text-red-600';
 
             return (
@@ -52,7 +53,7 @@ export function ManageEnterpriseScreen() {
                   <div>
                     <div className="font-medium">{def.name}</div>
                     <div className="text-sm text-gray-600">
-                      Статус: {ent.status === 'active' ? '🟢 Активно' : '🔴 Остановлено'}
+                      Статус: {ent.status === 'operating' ? '🟢 Активно' : '🔴 Остановлено'}
                     </div>
                   </div>
                   <div className="text-right">
@@ -84,21 +85,21 @@ export function ManageEnterpriseScreen() {
                   <div className="flex-1 bg-gray-200 rounded-full h-4">
                     <div
                       className={`h-4 rounded-full transition-all ${
-                        selected.wear < 30 ? 'bg-green-500' :
-                        selected.wear < 70 ? 'bg-yellow-500' :
+                        (selected.wear ?? 0) < 30 ? 'bg-green-500' :
+                        (selected.wear ?? 0) < 70 ? 'bg-yellow-500' :
                         'bg-red-500'
                       }`}
-                      style={{ width: `${Math.round(selected.wear || 0)}%` }}
+                      style={{ width: `${Math.round(selected.wear ?? 0)}%` }}
                     />
                   </div>
                   <span className="text-sm font-mono w-12 text-right">
-                    {Math.round(selected.wear || 0)}%
+                    {Math.round(selected.wear ?? 0)}%
                   </span>
                 </div>
                 <div className="text-xs text-gray-600 mt-1">
-                  {selected.wear < 30 && '✅ Состояние хорошее'}
-                  {selected.wear >= 30 && selected.wear < 70 && '⚠️ Требуется обслуживание'}
-                  {selected.wear >= 70 && '🚨 Высокий риск поломки!'}
+                  {(selected.wear ?? 0) < 30 && '✅ Состояние хорошее'}
+                  {(selected.wear ?? 0) >= 30 && (selected.wear ?? 0) < 70 && '⚠️ Требуется обслуживание'}
+                  {(selected.wear ?? 0) >= 70 && '🚨 Высокий риск поломки!'}
                 </div>
               </div>
 
@@ -120,7 +121,13 @@ export function ManageEnterpriseScreen() {
                 <div className="text-xs text-gray-600 space-y-1">
                   <div>
                     Стоимость: {formatMoney(
-                      Math.round((PRODUCTIONS_BY_ID[selected.defId] || OFFICE_COMPANIES_BY_ID[selected.defId])?.equipmentCost * 0.004 || 0)
+                      Math.round(
+  (
+    PRODUCTIONS_BY_ID[selected.defId]?.startingEquipment
+    ?? OFFICE_COMPANIES_BY_ID[selected.defId]?.startingEquipment
+    ?? 0
+  ) * 0.004,
+)
                     )} / мес
                   </div>
                   <div>

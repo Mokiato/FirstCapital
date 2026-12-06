@@ -1,13 +1,19 @@
 ﻿import type { BondPosition, FundDefinition, FundPosition, Money } from '../domain/types';
 import { moneyAdd, moneyMax, moneyMul, moneySub, ZERO_MONEY } from '../domain/money';
 
-export function calculateMonthlyFundYield(annualYield: number): number {
-  if (annualYield <= -1) return -1;
-  return Math.pow(1 + annualYield, 1 / 12) - 1;
+/**
+ * [§3.1] Доходность фонда — простая месячная, БЕЗ двойного преобразования.
+ * Функция принимает месячную доходность (0.008 = 0.8%/мес) и возвращает её же.
+ * Оставлена ради обратной совместимости сигнатуры; caller передаёт monthlyYield.
+ */
+export function calculateMonthlyFundYield(monthlyYield: number): number {
+  if (monthlyYield <= -1) return -1;
+  return monthlyYield;
 }
 
 export function accrueFundMonth(position: FundPosition, definition: FundDefinition, random: () => number = Math.random): { position: FundPosition; income: Money; changeRate: number } {
-  const expectedYield = calculateMonthlyFundYield(definition.annualYield);
+  // [§3.1] definition.monthlyYield — уже месячная (0.008 = 0.8%/мес).
+  const expectedYield = calculateMonthlyFundYield(definition.monthlyYield);
   const noise = (random() * 2 - 1) * definition.monthlyVolatility;
   const changeRate = Math.max(-0.5, Math.min(0.5, expectedYield + noise));
   const nextValue = moneyMax(ZERO_MONEY, moneyMul(position.currentValue, 1 + changeRate));
