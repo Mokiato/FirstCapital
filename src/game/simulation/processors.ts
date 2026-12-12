@@ -3,17 +3,9 @@
 // Порядок задаётся полем order. Каждый процессор — чистая функция
 // (state, monthIndex) => state.
 //
-// Порядок:
-//   5  legacy-income    — текущий доход бизнесов и города (временно, до Блока 4)
-//   10 payroll          — зарплаты сотрудников (Блок 7)
-//   20 businesses       — реальная экономика бизнесов (Блок 4)
-//   30 credits          — платежи по кредитам и просрочки (Блок 12)
-//   40 market           — дивиденды, купоны, события рынка (Блок 9)
-//   50 events           — крупные события месяца (Блок 8)
-//   90 capital-snapshot — снимок капитала для графика (Блок 3)
-//
-// Заглушки возвращают state без изменений. Они нужны, чтобы в следующих
-// блоках можно было просто заменить тело, не меняя структуру.
+// Порядок выполнения задаётся полем order и сортируется в monthlyKernel.processCompletedMonths.
+// Актуальный список — MONTHLY_PROCESSORS ниже. legacy-income удалён:
+// реальная экономика — enterprises (14) + businesses (15).
 
 import type { GameState } from '../store';
 import { getOfficeBonuses } from '../selectors';
@@ -210,10 +202,8 @@ const payrollProcessor: MonthlyProcessor<GameState> = {
 };
 
 /**
- * TODO(Блок 4): реальная экономика бизнесов. Заменит legacyIncomeProcessor.
- * Реализация будет использовать settleBusinessMonth() из
- * game/business/operations.ts и consumeMonthlyResources() из
- * game/logistics/inventory.ts.
+ * [GDD 7.1] Реальная экономика бизнесов реализована ниже (enterprises + businesses).
+ * legacy-income-процессор удалён из реестра.
  */
 // ========== ПРОИЗВОДСТВА И ОФИСНЫЕ КОМПАНИИ ==========
 // order 14 — ДО businesses (15), чтобы продукции было что потреблять.

@@ -1,5 +1,7 @@
-// src/game/config/rules.ts
-// Зафиксированные правила игры. Не изменяются в процессе игры.
+﻿// src/game/config/rules.ts
+// Зафиксированные правила игры v2.0. Не изменяются в процессе игры.
+// Реликты v1.0 удалены: реалтайм (speeds, monthRealMsAtX1) и персональная
+// еда/энергия (workCooldownMonths, energyOnlyForWork) — ноль использований.
 
 export const RULES = {
   /** Оффлайн-доход отсутствует */
@@ -7,17 +9,8 @@ export const RULES = {
   /** Время останавливается при закрытии игры */
   pauseOnClose: true,
 
-  /** Скорости времени */
-  speeds: [0, 1, 2, 4] as const,
-  /** 1 месяц = 10 реальных минут при x1 */
-  monthRealMsAtX1: 10 * 60 * 1000,
-  /** Рыночный тик = 1 игровая минута = 0.1 месяца */
+  /** Рыночный тик = 1 на игровой месяц (GDD 3.1, 12 тиков/год) */
   marketTicksPerMonth: 1,
-
-  /** Работа раз в игровой месяц */
-  workCooldownMonths: 1,
-  /** Энергия тратится только на работу по профессии */
-  energyOnlyForWork: true,
 
   /** Крупные события */
   eventsAveragePerMonth: 1,
