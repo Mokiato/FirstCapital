@@ -4,3 +4,5 @@ dist/
 # Бэкапы и временные скрипты
 src-backup-*.zip
 scripts/_verify-*.ts
+
+.backup/
