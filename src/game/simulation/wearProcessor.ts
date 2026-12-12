@@ -12,6 +12,8 @@ import type { GameState } from '../store';
 import { PRODUCTIONS_BY_ID } from '../../data/productions';
 import { OFFICE_COMPANIES_BY_ID } from '../../data/officeCompanies';
 import { getOfficeBonuses } from '../selectors';
+import { appendProcessLog } from '../debug/processLog';
+import type { ProcessLogEntry } from '../domain/types';
 
 // Коэффициенты износа по типам предприятий
 const WEAR_RATES: Record<string, number> = {
@@ -55,6 +57,7 @@ export const wearProcessor: MonthlyProcessor<GameState> = {
   run: (state, month) => {
     const journal = [...state.financeJournal];
     const bonuses = getOfficeBonuses(state);
+    const log: Array<Omit<ProcessLogEntry, 'id'>> = [];
 
     // Инженерный сервис: −20% к вероятности и ущербу
     const hasEngineeringService = bonuses.breakdownReduction > 0;
@@ -186,10 +189,38 @@ export const wearProcessor: MonthlyProcessor<GameState> = {
       return updated;
     });
 
-    return {
+    // [Отладка] Логируем изменения износа и поломки
+    for (let i = 0; i < updatedEnterprises.length; i++) {
+      const before = state.enterprises[i];
+      const after = updatedEnterprises[i];
+      if (!before || !after) continue;
+      const wearChanged = (before.wear ?? 0) !== (after.wear ?? 0);
+      const statusChanged = before.status !== after.status;
+      const insuredChanged = before.insured !== after.insured;
+      if (!wearChanged && !statusChanged && !insuredChanged) continue;
+      const def = PRODUCTIONS_BY_ID[after.defId] || OFFICE_COMPANIES_BY_ID[after.defId];
+      const name = def?.name ?? after.defId;
+      log.push({
+        monthIndex: month,
+        processor: 'wear',
+        category: 'state',
+        entityType: 'enterprise',
+        entityId: after.id,
+        entityName: name,
+        message: `${name}: износ ${(before.wear ?? 0).toFixed(0)}% → ${(after.wear ?? 0).toFixed(0)}%${statusChanged ? ` · статус: ${after.status}` : ''}${insuredChanged ? ` · страховка: ${after.insured ? 'вкл' : 'выкл'}` : ''}`,
+        meta: {
+          wearBefore: before.wear ?? 0,
+          wearAfter: after.wear ?? 0,
+          status: after.status,
+          insured: after.insured ?? false,
+        },
+      });
+    }
+
+    return appendProcessLog({
       ...state,
       enterprises: updatedEnterprises,
       financeJournal: journal,
-    };
+    }, log);
   },
 };

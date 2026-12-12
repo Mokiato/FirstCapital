@@ -7,6 +7,7 @@ import InternetScreen from './screens/InternetScreen';
 import BusinessesScreen from './screens/BusinessesScreen';
 import ContractsScreen from './screens/ContractsScreen';
 import RatingScreen from './screens/RatingScreen';
+import ProcessLogScreen from './screens/ProcessLogScreen';
 import { type Tab } from './components/Sidebar';
 import SettingsModal from './components/SettingsModal';
 import { loadFromStorage } from './game/persistence/save';
@@ -96,6 +97,7 @@ useEffect(() => {
           {tab === 'contracts' && <ContractsScreen />}
           {tab === 'internet' && <InternetScreen />}
           {tab === 'rating' && <RatingScreen />}
+          {tab === 'journal' && <ProcessLogScreen />}
         </main>
       </div>
 

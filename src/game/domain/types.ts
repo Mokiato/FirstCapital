@@ -458,3 +458,27 @@ export interface CompetitorRuntime {
 
   activeSinceMonth: number;
 }
+// ─── Отладочный журнал процессов (для настройки баланса) ──────────────────
+/**
+ * Одна запись в журнале процессов. Пишется из процессоров месяца,
+ * экшенов store и UI. Хранится N последних месяцев (см. processLogKeepMonths).
+ */
+export interface ProcessLogEntry {
+  id: string;
+  /** Игровой месяц, к которому относится запись. */
+  monthIndex: number;
+  /** ID процессора: 'payroll', 'businesses', 'enterprise', 'wear', 'fns-audit', ... */
+  processor: string;
+  /** Категория: 'income' | 'expense' | 'state' | 'event' | 'debug' */
+  category: 'income' | 'expense' | 'state' | 'event' | 'debug';
+  /** Тип сущности: 'business' | 'enterprise' | 'warehouse' | 'player' | 'company' | 'contract' */
+  entityType?: string;
+  entityId?: string;
+  entityName?: string;
+  /** Человекочитаемое сообщение. */
+  message: string;
+  /** Изменение баланса (если есть) — положительное или отрицательное число. */
+  delta?: number;
+  /** Структурированные данные для фильтрации/экспорта. */
+  meta?: Record<string, string | number | boolean>;
+}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useGameStore } from '../game/store';
-import { getCompanyLevel } from '../game/selectors';
+import { getPlayerLevelProgress } from '../game/selectors';
 import { useClockStore } from '../game/simulation/clockStore';
 import { Bell, Award, Settings, ChevronsRight } from 'lucide-react';
 import Modal from './Modal';
@@ -17,7 +17,9 @@ export default function TopBar({ onOpenSettings }: { onOpenSettings: () => void 
   const state = useGameStore();
   const [showNotifs, setShowNotifs] = useState(false);
 
-  const level = getCompanyLevel(state);
+  // [Задача 3] Уровень игрока + прогресс-бар от опыта работы.
+  const levelProgress = getPlayerLevelProgress(state);
+  const level = levelProgress.level;
   const clock = useClockStore((s) => s.clock);
 
   const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
@@ -30,12 +32,22 @@ export default function TopBar({ onOpenSettings }: { onOpenSettings: () => void 
         {/* ЛЕВО: Профиль и Баланс */}
         <div className="flex items-center gap-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center bg-[#D8D0C4] text-[#332B2B] font-mono font-bold text-sm">
-              {level}
+            <div className="flex flex-col items-center gap-1">
+              <div className="flex h-10 w-10 items-center justify-center bg-[#D8D0C4] text-[#332B2B] font-mono font-bold text-sm">
+                {level}
+              </div>
+              <div className="h-1 w-10 bg-[#D8D0C4]" title={`${levelProgress.current}/${levelProgress.next} XP`}>
+                <div
+                  className="h-full bg-[#8B5A3C] transition-all"
+                  style={{ width: `${levelProgress.percent}%` }}
+                />
+              </div>
             </div>
             <div>
               <div className="text-sm font-bold text-[#332B2B]">{state.companyName}</div>
-              <div className="font-mono text-xs text-[#776E64]">БАЛАНС</div>
+              <div className="font-mono text-[10px] text-[#776E64] uppercase tracking-widest">
+                УР. {level} · {levelProgress.current}/{levelProgress.next} XP
+              </div>
             </div>
           </div>
 
@@ -46,11 +58,15 @@ export default function TopBar({ onOpenSettings }: { onOpenSettings: () => void 
           </div>
         </div>
 
-        {/* ЦЕНТР: Время и ход (GDD v2.0 §3.1: 1 ход = 1 месяц) */}
+        {/* ЦЕНТР: Время */}
         <div className="flex items-center gap-4">
           <div className="font-mono text-xs text-[#776E64]">
             ГОД {year} · {monthName.toUpperCase()}
           </div>
+        </div>
+
+        {/* ПРАВО: Кнопка хода, Уведомления и Настройки */}
+        <div className="flex items-center gap-4">
           <button
             onClick={() => state.endTurn()}
             disabled={state.gameOver}
@@ -60,10 +76,6 @@ export default function TopBar({ onOpenSettings }: { onOpenSettings: () => void 
             ЗАВЕРШИТЬ МЕСЯЦ
             <ChevronsRight size={16} />
           </button>
-        </div>
-
-        {/* ПРАВО: Уведомления и Настройки */}
-        <div className="flex items-center gap-4">
           <button onClick={() => setShowNotifs(true)} className="relative p-2 text-[#776E64] hover:text-[#332B2B]">
             <Bell size={20} strokeWidth={1.5} />
             {state.notifications.length > 0 && <span className="absolute top-1 right-1 h-2 w-2 bg-[#A84A4A]" />}

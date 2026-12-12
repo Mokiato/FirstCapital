@@ -35,6 +35,7 @@ import { getOfficeBonuses } from './selectors';
 import { TAXES } from './config/taxes';
 import { EMPLOYEE_ROLES_BY_ID, isManagementRole, computeWorkerSalaries } from '../data/employees';
 import { getRemainingNpcDemand } from './economy/npcDemand';
+import { trimProcessLog } from './debug/processLog';
 
 import type {
   WarehouseRuntime, WarehouseEmployee, WarehouseRole, RentalOffer, RentedProperty,
@@ -44,6 +45,7 @@ import type {
   Money, CapitalSnapshot, BusinessRuntime, Warehouse, PendingDelivery,
   ActiveEvent, NewsItem, ContractRuntime, MarketCompany, StockPosition,
   LoanRuntime, FundPosition, BondPosition, MetalPosition, FixedDeposit,
+  ProcessLogEntry,
 } from './domain/types';
 import {
   hireEmployee as hireEmployeeEngine,
@@ -118,6 +120,10 @@ export interface GameState extends SelectorState {
   financeJournal: LedgerEntry[];
   /** Сколько последних месяцев журнала хранить. */
   financeJournalKeepMonths: number;
+  /** [Отладка] Журнал всех процессов месяца: начисления, списания, изменения состояния. */
+  processLog: ProcessLogEntry[];
+  /** Сколько последних игровых месяцев журнала процессов хранить. */
+  processLogKeepMonths: number;
   totalGameMonths: number;
   bitcoins: number;
   bankDeposit: number;
@@ -386,6 +392,8 @@ rest: () => { ok: boolean; reason?: string };
   consumeFoodItem: (foodId: string) => { ok: boolean; reason?: string };
   pushNotification: (text: string) => void;
   dismissNotification: (id: string) => void;
+  /** [Отладка] Очистить журнал процессов. */
+  clearProcessLog: () => void;
   refreshQuestsIfNeeded: () => void;
 
   // DevTools actions
@@ -436,6 +444,8 @@ export const useGameStore = create<GameState>()((set, get) => ({
   balanceDecimal: '100000',
   financeJournal: [],
   financeJournalKeepMonths: 24,
+  processLog: [],
+  processLogKeepMonths: 12,
   bitcoins: 0,
   bankDeposit: 0,
   totalEarned: 0,
@@ -504,13 +514,15 @@ onCompletedMonths: (completedMonths) => {
   // работали с правильным monthIndex.
   set({ totalGameMonths: targetMonth });
 
-  get().tickDeliveries(targetMonth);
+    get().tickDeliveries(targetMonth);
 
-  const next = runMonthlyProcessors(get(), completedMonths);
-  set(next);
+    const next = runMonthlyProcessors(get(), completedMonths);
+    // [Отладка] Обрезаем журнал процессов: только последние processLogKeepMonths.
+    const trimmed = trimProcessLog(next, targetMonth);
+    set(trimmed);
 
-  get().captureCapitalSnapshot();
-},
+    get().captureCapitalSnapshot();
+  },
   // ========== ХОД ИГРОКА (GDD v2.0 §3.1–3.3) ==========
   // Кнопка «Завершить месяц»: Фаза 3 — закрытие месяца через процессоры,
   // затем Фаза 1 — новый месяц: месячная переоценка акций, автосохранение.
@@ -2708,6 +2720,8 @@ onCompletedMonths: (completedMonths) => {
   },
 
   dismissNotification: (id) => set((s) => ({ notifications: s.notifications.filter((n) => n.id !== id) })),
+
+  clearProcessLog: () => set({ processLog: [] }),
 
   refreshQuestsIfNeeded: () => {
     const s = get();

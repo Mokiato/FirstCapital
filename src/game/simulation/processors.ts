@@ -93,6 +93,8 @@ import {
   tickMetalPrice,
 } from '../finance/adapters';
 import { getTransportReputation } from '../selectors';
+import { appendProcessLog } from '../debug/processLog';
+import type { ProcessLogEntry } from '../domain/types';
 // TODO(Блок 3): вынести эти селекторы в отдельный модуль или передавать
 // через зависимость, чтобы processors.ts не зависел от selectors.
 
@@ -180,12 +182,30 @@ const payrollProcessor: MonthlyProcessor<GameState> = {
       });
     }
 
-    return {
+    // [Отладка] Логируем зарплаты по бизнесам
+    const log: Array<Omit<ProcessLogEntry, 'id'>> = [];
+    for (const b of updatedBusinesses) {
+      const payroll = Number(b.monthlyPayroll ?? 0);
+      if (payroll > 0) {
+        log.push({
+          monthIndex: month,
+          processor: 'payroll',
+          category: 'expense',
+          entityType: 'business',
+          entityId: b.id,
+          entityName: b.name,
+          message: `${b.name}: зарплата сотрудников −${Math.round(payroll)} ₽`,
+          delta: -payroll,
+        });
+      }
+    }
+
+    return appendProcessLog({
       ...state,
       employees: nextEmployees,
       businesses: updatedBusinesses,
       financeJournal: journal,
-    };
+    }, log);
   },
 };
 
@@ -205,6 +225,7 @@ const enterpriseProcessor: MonthlyProcessor<GameState> = {
 
     let balanceDecimal = state.balanceDecimal;
     const journal = [...state.financeJournal];
+    const log: Array<Omit<ProcessLogEntry, 'id'>> = [];
     const priceCtx: PriceContext = {
       marketIndex: state.marketIndex ?? 1,
       activeEvents: state.activeEvents ?? [],
@@ -668,7 +689,22 @@ const enterpriseProcessor: MonthlyProcessor<GameState> = {
         totalSalesRevenue - totalPurchaseCost - payrollCost - opexTotal,
       );
       const tax = ebit * updated.taxRate;
-      
+      // [Отладка] Логируем EBIT и налог предприятия
+      log.push({
+        monthIndex: month,
+        processor: 'enterprise',
+        category: 'state',
+        entityType: 'enterprise',
+        entityId: ent.id,
+        entityName: def.name,
+        message: `${def.name}: выручка ${Math.round(totalSalesRevenue)} ₽, закупки ${Math.round(totalPurchaseCost)} ₽, EBIT ${Math.round(ebit)} ₽, налог ${Math.round(tax)} ₽`,
+        meta: {
+          revenue: Math.round(totalSalesRevenue),
+          purchases: Math.round(totalPurchaseCost),
+          ebit: Math.round(ebit),
+          tax: Math.round(tax),
+        },
+      });
       // Списываем только налог (остальное уже списано в шагах 1 и 2)
       updated.cashBalance = String(Math.max(0, cashBefore - tax));
       
@@ -696,7 +732,7 @@ const enterpriseProcessor: MonthlyProcessor<GameState> = {
         ? (state.employees ?? []).filter((e) => !firedEnterpriseIds.has(e.businessId))
         : state.employees;
 
-    return {
+    return appendProcessLog({
       ...state,
       enterprises: updatedEnterprises,
       employees: nextEmployees,
@@ -705,8 +741,7 @@ const enterpriseProcessor: MonthlyProcessor<GameState> = {
       balanceDecimal,
       balance: moneyToNumber(balanceDecimal),
       financeJournal: journal,
-    };
-  },
+    }, log);  },
 };
 const competitorProcessor: MonthlyProcessor<GameState> = {
   id: 'competitors',
@@ -765,6 +800,7 @@ const warehouseProcessor: MonthlyProcessor<GameState> = {
     if (!state.warehouses || state.warehouses.length === 0) return state;
 
     let news = state.news ?? [];
+    const log: Array<Omit<ProcessLogEntry, 'id'>> = [];
 
     const updatedWarehouses = state.warehouses.map((wh) => {
       // Уже есть активное событие → ждём игрока
@@ -857,6 +893,18 @@ const warehouseProcessor: MonthlyProcessor<GameState> = {
         resolved: false,
       };
 
+      log.push({
+        monthIndex: month,
+        processor: 'warehouse-events',
+        category: 'event',
+        entityType: 'warehouse',
+        entityId: wh.id,
+        entityName: wh.customName,
+        message: `Склад «${wh.customName}»: ${kind}, ущерб ${Math.round(cost)} ₽`,
+        delta: -Math.round(cost),
+        meta: { kind, cost: Math.round(cost) },
+      });
+
       const eventNames: Record<string, string> = {
         theft: 'Кража',
         fire: 'Пожар',
@@ -883,11 +931,11 @@ const warehouseProcessor: MonthlyProcessor<GameState> = {
       };
     });
 
-    return {
+    return appendProcessLog({
       ...state,
       warehouses: updatedWarehouses,
       news,
-    };
+    }, log);
   },
 };
 
@@ -901,6 +949,7 @@ const warehousePayrollProcessor: MonthlyProcessor<GameState> = {
     let balanceDecimal = state.balanceDecimal;
     const journal = [...state.financeJournal];
     let news = state.news ?? [];
+    const log: Array<Omit<ProcessLogEntry, 'id'>> = [];
 
     const warehouses = state.warehouses.map((wh) => {
       const payroll = wh.employees.reduce((s, e) => s + Number(e.monthlySalary ?? 0), 0);
@@ -917,26 +966,45 @@ const warehousePayrollProcessor: MonthlyProcessor<GameState> = {
         relatedEntityId: wh.id,
       });
 
-      if (tx.ok) {
-        balanceDecimal = tx.balance;
-        journal.push(tx.entry);
-        return { ...wh, payrollArrearsMonths: 0 };
-      }
-
-      const arrears = (wh.payrollArrearsMonths ?? 0) + 1;
-      if (arrears >= 2) {
-        news = [
-          {
-            id: `news_wh_payroll_fire_${wh.id}_${month}`,
+        if (tx.ok) {
+          balanceDecimal = tx.balance;
+          journal.push(tx.entry);
+          log.push({
             monthIndex: month,
-            title: `👥 Персонал склада «${wh.customName}» уволился`,
-            body: `Зарплата не выплачена ${arrears} мес. подряд. Парк остановлен.`,
+            processor: 'warehouse-payroll',
+            category: 'expense',
+            entityType: 'warehouse',
+            entityId: wh.id,
+            entityName: wh.customName,
+            message: `Склад «${wh.customName}»: зарплата ${Math.round(payroll)} ₽`,
+            delta: -Math.round(payroll),
+          });
+          return { ...wh, payrollArrearsMonths: 0 };
+        }
+
+        const arrears = (wh.payrollArrearsMonths ?? 0) + 1;
+        if (arrears >= 2) {
+          news = [
+            {
+              id: `news_wh_payroll_fire_${wh.id}_${month}`,
+              monthIndex: month,
+              title: `👥 Персонал склада «${wh.customName}» уволился`,
+              body: `Зарплата не выплачена ${arrears} мес. подряд. Парк остановлен.`,
+              category: 'event',
+            },
+            ...news,
+          ].slice(0, 200);
+          log.push({
+            monthIndex: month,
+            processor: 'warehouse-payroll',
             category: 'event',
-          },
-          ...news,
-        ].slice(0, 200);
-        return { ...wh, employees: [], payrollArrearsMonths: 0 };
-      }
+            entityType: 'warehouse',
+            entityId: wh.id,
+            entityName: wh.customName,
+            message: `Склад «${wh.customName}»: персонал уволился (${arrears} мес. без зарплаты)`,
+          });
+          return { ...wh, employees: [], payrollArrearsMonths: 0 };
+        }
 
       news = [
         {
@@ -951,14 +1019,14 @@ const warehousePayrollProcessor: MonthlyProcessor<GameState> = {
       return { ...wh, payrollArrearsMonths: arrears };
     });
 
-    return {
+    return appendProcessLog({
       ...state,
       warehouses,
       balanceDecimal,
       balance: moneyToNumber(balanceDecimal),
       financeJournal: journal,
       news,
-    };
+    }, log);
   },
 };
 
@@ -974,6 +1042,7 @@ const fleetProcessor: MonthlyProcessor<GameState> = {
     let balanceDecimal = state.balanceDecimal;
     const journal = [...state.financeJournal];
     let news = state.news ?? [];
+    const log: Array<Omit<ProcessLogEntry, 'id'>> = [];
 
     const priceCtx: PriceContext = {
       marketIndex: state.marketIndex ?? 1,
@@ -998,21 +1067,31 @@ const fleetProcessor: MonthlyProcessor<GameState> = {
           description: `Наёмная доставка (парк не обслужен): «${next.customName}»`,
           relatedEntityId: next.id,
         });
-        if (tx.ok) {
-          balanceDecimal = tx.balance;
-          journal.push(tx.entry);
-          next.fleetInvoice = undefined;
-          news = [
-            {
-              id: `news_fleet_fallback_${next.id}_${month}`,
+          if (tx.ok) {
+            balanceDecimal = tx.balance;
+            journal.push(tx.entry);
+            next.fleetInvoice = undefined;
+            news = [
+              {
+                id: `news_fleet_fallback_${next.id}_${month}`,
+                monthIndex: month,
+                title: `🚚 Парк «${next.customName}» не обслужен`,
+                body: `Счёт не оплачен — начислен наёмный тариф ${fee.toLocaleString('ru-RU')} ₽.`,
+                category: 'event',
+              },
+              ...news,
+            ].slice(0, 200);
+            log.push({
               monthIndex: month,
-              title: `🚚 Парк «${next.customName}» не обслужен`,
-              body: `Счёт не оплачен — начислен наёмный тариф ${fee.toLocaleString('ru-RU')} ₽.`,
-              category: 'event',
-            },
-            ...news,
-          ].slice(0, 200);
-        }
+              processor: 'fleet-upkeep',
+              category: 'expense',
+              entityType: 'warehouse',
+              entityId: next.id,
+              entityName: next.customName,
+              message: `Парк «${next.customName}»: наёмный тариф ${fee} ₽ (просрочка счёта)`,
+              delta: -fee,
+            });
+          }
       }
 
       // ── 2. Новый счёт за перевезённый объём ──────────────
@@ -1040,13 +1119,23 @@ const fleetProcessor: MonthlyProcessor<GameState> = {
           description: `Обслуживание парка «${next.customName}»: топливо, запчасти, смазка`,
           relatedEntityId: next.id,
         });
-        if (tx.ok) {
-          balanceDecimal = tx.balance;
-          journal.push(tx.entry);
-          next.items = settled.items;
-          return next;
+          if (tx.ok) {
+            balanceDecimal = tx.balance;
+            journal.push(tx.entry);
+            next.items = settled.items;
+            log.push({
+              monthIndex: month,
+              processor: 'fleet-upkeep',
+              category: 'expense',
+              entityType: 'warehouse',
+              entityId: next.id,
+              entityName: next.customName,
+              message: `Парк «${next.customName}»: обслуживание ${cost} ₽`,
+              delta: -cost,
+            });
+            return next;
+          }
         }
-      }
 
       // Нет управляющего или не хватило денег → счёт ждёт оплаты, парк стоит
       next.fleetInvoice = invoice;
@@ -1063,14 +1152,14 @@ const fleetProcessor: MonthlyProcessor<GameState> = {
       return next;
     });
 
-    return {
+    return appendProcessLog({
       ...state,
       warehouses,
       balanceDecimal,
       balance: moneyToNumber(balanceDecimal),
       financeJournal: journal,
       news,
-    };
+    }, log);
   },
 };
 
@@ -1084,6 +1173,7 @@ const businessesProcessor: MonthlyProcessor<GameState> = {
 
     let balanceDecimal = state.balanceDecimal;
     const journal = [...state.financeJournal];
+    const log: Array<Omit<ProcessLogEntry, 'id'>> = [];
     const updatedBusinesses: BusinessRuntime[] = [];
     const dismissBusinessIds = new Set<string>();
 
@@ -1529,6 +1619,30 @@ const businessesProcessor: MonthlyProcessor<GameState> = {
         fnsAttentionIndex: business.fnsAttentionIndex ?? 0,
         taxSavingsHistory,
       });
+            // [Отладка] Логируем P&L по каждому бизнесу
+      const revenueNum = Number(settlement.revenue);
+      const suppliedHint = !supplied
+        ? '❌ НЕТ СЫРЬЯ'
+        : revenueNum === 0
+          ? '❌ КАССА ПУСТА (нет на закупку)'
+          : '✅';
+      
+      log.push({
+        monthIndex: month,
+        processor: 'businesses',
+        category: 'state',
+        entityType: 'business',
+        entityId: business.id,
+        entityName: business.name,
+        message: `${business.name}: выручка ${revenueNum.toFixed(0)} ₽, расходы ${Number(settlement.operatingCosts).toFixed(0)} ₽, налог ${Number(settlement.tax).toFixed(0)} ₽, спрос ${(demandRatio * 100).toFixed(0)}% [${suppliedHint}]`,
+        meta: {
+          revenue: revenueNum,
+          costs: Number(settlement.operatingCosts),
+          tax: Number(settlement.tax),
+          demandRatio,
+          supplied,
+        },
+      });
 
       // #17: 3 месяца простоя → сотрудники увольняются
       if (settlement.shouldDismissStaff && business.status !== 'closed') {
@@ -1619,7 +1733,7 @@ const businessesProcessor: MonthlyProcessor<GameState> = {
         ? state.employees.filter((e) => !dismissBusinessIds.has(e.businessId))
         : state.employees;
 
-    return {
+    return appendProcessLog({
       ...state,
       businesses: updatedBusinesses,
       employees: nextEmployees,
@@ -1627,18 +1741,19 @@ const businessesProcessor: MonthlyProcessor<GameState> = {
       balanceDecimal,
       balance: moneyToNumber(balanceDecimal),
       financeJournal: journal,
-    };
+    }, log);
   },
 };
 // Город удалён (GDD v2.0): казны и налоговых поступлений города больше нет.
 // ========== АРЕНДА НЕДВИЖИМОСТИ И ЖКХ СКЛАДОВ ==========
 const rentalProcessor: MonthlyProcessor<GameState> = {
   id: 'rental',
-  order: 28, // После бизнесов (15), но до кредитов (30)
+  order: 28,
   run: (state, month) => {
     let balanceDecimal = state.balanceDecimal;
     const journal = [...state.financeJournal];
     const nextRented: Record<string, any> = {};
+    const log: Array<Omit<ProcessLogEntry, 'id'>> = [];
 
     // 1. Начисление арендной платы
     for (const [id, rental] of Object.entries(state.rentedProperties ?? {})) {
@@ -1652,19 +1767,37 @@ const rentalProcessor: MonthlyProcessor<GameState> = {
         description: `Аренда: ${rental.tenantName} (${id})`,
         relatedEntityId: id,
       });
-      if (tx.ok) {
-        balanceDecimal = tx.balance;
-        journal.push(tx.entry);
-      }
+        if (tx.ok) {
+          balanceDecimal = tx.balance;
+          journal.push(tx.entry);
+          log.push({
+            monthIndex: month,
+            processor: 'rental',
+            category: 'income',
+            entityType: 'property',
+            entityId: id,
+            entityName: rental.tenantName,
+            message: `Аренда: ${rental.tenantName} +${rental.rentPrice} ₽`,
+            delta: rental.rentPrice,
+          });
+        }
 
-      // Уменьшаем срок аренды
-      const monthsLeft = rental.monthsLeft - 1;
-      if (monthsLeft > 0) {
-        nextRented[id] = { ...rental, monthsLeft };
+        // Уменьшаем срок аренды
+        const monthsLeft = rental.monthsLeft - 1;
+        if (monthsLeft > 0) {
+          nextRented[id] = { ...rental, monthsLeft };
+        } else {
+          log.push({
+            monthIndex: month,
+            processor: 'rental',
+            category: 'event',
+            entityType: 'property',
+            entityId: id,
+            entityName: rental.tenantName,
+            message: `Арендатор съехал: ${rental.tenantName}`,
+          });
+        }
       }
-      // Если monthsLeft === 0 — арендатор съехал, в nextRented не добавляем.
-      // Склад/квартира снова пустует, ЖКХ снова платит игрок.
-    }
 
     // 2. Оплата ЖКХ (только для купленных складов в режиме "Личное пользование")
     const ownedWarehouses = (state.ownedProperty ?? []).filter((id) => {
@@ -1692,19 +1825,29 @@ const rentalProcessor: MonthlyProcessor<GameState> = {
         description: `ЖКХ склада: ${def.name}`,
         relatedEntityId: whId,
       });
-      if (tx.ok) {
-        balanceDecimal = tx.balance;
-        journal.push(tx.entry);
+        if (tx.ok) {
+          balanceDecimal = tx.balance;
+          journal.push(tx.entry);
+          log.push({
+            monthIndex: month,
+            processor: 'rental',
+            category: 'expense',
+            entityType: 'property',
+            entityId: whId,
+            entityName: def.name,
+            message: `ЖКХ склада: ${def.name} −${maintenance} ₽`,
+            delta: -maintenance,
+          });
+        }
       }
-    }
 
-    return {
-      ...state,
-      rentedProperties: nextRented,
-      balanceDecimal,
-      balance: moneyToNumber(balanceDecimal),
-      financeJournal: journal,
-    };
+      return appendProcessLog({
+        ...state,
+        rentedProperties: nextRented,
+        balanceDecimal,
+        balance: moneyToNumber(balanceDecimal),
+        financeJournal: journal,
+      }, log);
   },
 };
 
@@ -1719,6 +1862,7 @@ const creditsProcessor: MonthlyProcessor<GameState> = {
     const activeLoan = (state.loans ?? []).find((l) => l.status === 'active');
 
     let balanceDecimal = state.balanceDecimal;
+    const log: Array<Omit<ProcessLogEntry, 'id'>> = [];
     let creditScore = state.creditScore ?? 100;
     let loans = state.loans ?? [];
     let businesses = state.businesses ?? [];
@@ -1734,6 +1878,39 @@ const creditsProcessor: MonthlyProcessor<GameState> = {
       const available = balanceDecimal;
 
       const result = settleLoanMonth(activeLoan, available, creditScore);
+            // [Отладка] Логируем платёж и действия банка
+      if (Number(result.payment) > 0) {
+        log.push({
+          monthIndex: month,
+          processor: 'credits',
+          category: 'expense',
+          entityType: 'loan',
+          entityId: activeLoan.id,
+          message: `Кредит: платёж ${Number(result.payment).toFixed(0)} ₽, остаток ${Number(result.loan.balance).toFixed(0)} ₽`,
+          delta: -Number(result.payment),
+        });
+      }
+      if (Number(result.penalty) > 0) {
+        log.push({
+          monthIndex: month,
+          processor: 'credits',
+          category: 'expense',
+          entityType: 'loan',
+          entityId: activeLoan.id,
+          message: `Просрочка: штраф ${Number(result.penalty).toFixed(0)} ₽`,
+          delta: -Number(result.penalty),
+        });
+      }
+      if (result.action !== 'none') {
+        log.push({
+          monthIndex: month,
+          processor: 'credits',
+          category: 'event',
+          entityType: 'loan',
+          entityId: activeLoan.id,
+          message: `Банк: ${result.action}`,
+        });
+      }
 
       // Списать платёж (только если payment > 0)
       if (Number(result.payment) > 0) {
@@ -1904,7 +2081,19 @@ const creditsProcessor: MonthlyProcessor<GameState> = {
       positiveAssets: Number(balanceDecimal) > 0,
     });
 
-    return {
+    // [Отладка] Логируем изменение кредитного рейтинга
+    if (state.creditScore !== creditScore) {
+      log.push({
+        monthIndex: month,
+        processor: 'credits',
+        category: 'state',
+        entityType: 'player',
+        message: `Кредитный рейтинг: ${state.creditScore} → ${creditScore}`,
+        meta: { before: state.creditScore, after: creditScore },
+      });
+    }
+
+    return appendProcessLog({
       ...state,
       loans,
       businesses,
@@ -1916,8 +2105,7 @@ const creditsProcessor: MonthlyProcessor<GameState> = {
       balanceDecimal,
       balance: moneyToNumber(balanceDecimal),
       financeJournal: journal,
-    };
-  },
+    }, log);  },
 };
 
 /**
@@ -2094,6 +2282,7 @@ const marketProcessor: MonthlyProcessor<GameState> = {
     // 1. Дивиденды
     let balanceDecimal = state.balanceDecimal;
     const journal = [...state.financeJournal];
+    const log: Array<Omit<ProcessLogEntry, 'id'>> = [];
     let totalDividends = '0';
 
     for (const pos of state.marketPositions ?? []) {
@@ -2127,19 +2316,25 @@ const marketProcessor: MonthlyProcessor<GameState> = {
       applySpeculativeMonthShock(c),
     );
 
-    // Уведомление
+    // [Отладка] Логируем дивиденды
     if (Number(totalDividends) > 0) {
-      // Простое уведомление без toast — toast вызывается в store через onCompletedMonths.
-      // Здесь только логируем в журнал.
+      log.push({
+        monthIndex: month,
+        processor: 'market',
+        category: 'income',
+        entityType: 'player',
+        message: `Дивиденды: +${Number(totalDividends).toFixed(0)} ₽`,
+        delta: Number(totalDividends),
+      });
     }
 
-    return {
+    return appendProcessLog({
       ...state,
       marketCompanies: shockedCompanies,
       balanceDecimal,
       balance: moneyToNumber(balanceDecimal),
       financeJournal: journal,
-    };
+    }, log);
   },
 };
 
@@ -2149,7 +2344,7 @@ const marketProcessor: MonthlyProcessor<GameState> = {
  */
 const eventsProcessor: MonthlyProcessor<GameState> = {
   id: 'events',
-  order: 8, // до businessesProcessor (15), чтобы спрос успел примениться
+  order: 8,
   run: (state, month) => {
     const { activeEvents, createdEvent } = rollMonthlyEvent(
       DOMAIN_EVENT_TEMPLATES,
@@ -2158,6 +2353,7 @@ const eventsProcessor: MonthlyProcessor<GameState> = {
     );
 
     let news = state.news ?? [];
+    const log: Array<Omit<ProcessLogEntry, 'id'>> = [];
 
     if (createdEvent) {
       news = [
@@ -2171,17 +2367,32 @@ const eventsProcessor: MonthlyProcessor<GameState> = {
         },
         ...news,
       ];
+      log.push({
+        monthIndex: month,
+        processor: 'events',
+        category: 'event',
+        entityType: 'event',
+        entityId: createdEvent.id,
+        entityName: createdEvent.title,
+        message: `📢 Анонс: ${createdEvent.title} · старт ${createdEvent.startedAtMonth}, конец ${createdEvent.endsAtMonth}`,
+        meta: {
+          templateId: createdEvent.templateId,
+          startsAt: createdEvent.startedAtMonth,
+          endsAt: createdEvent.endsAtMonth,
+          effectsCount: createdEvent.effects.length,
+        },
+      });
     }
 
     // Очистить новости старше 12 месяцев
     const minMonth = month - 12;
     news = news.filter((n) => n.monthIndex >= minMonth).slice(0, 200);
 
-    return {
+    return appendProcessLog({
       ...state,
       activeEvents,
       news,
-    };
+    }, log);
   },
 };
 
@@ -2195,6 +2406,7 @@ const contractsProcessor: MonthlyProcessor<GameState> = {
   run: (state, month) => {
     let contracts = expireContracts(state.contracts ?? [], month);
     let news = state.news ?? [];
+    const log: Array<Omit<ProcessLogEntry, 'id'>> = [];
 
     // ── Обычные контракты: генерировать, если доступных меньше 3 ──
     const availableCount = contracts.filter((c) => c.status === 'available').length;
@@ -2202,21 +2414,30 @@ const contractsProcessor: MonthlyProcessor<GameState> = {
       const fresh = generateContracts(month, 2);
       contracts = [...fresh, ...contracts].slice(0, 30);
 
-      for (const nc of fresh) {
-        news = [
-          {
-            id: `news_contract_new_${nc.id}`,
+         for (const nc of fresh) {
+          news = [
+            {
+              id: `news_contract_new_${nc.id}`,
+              monthIndex: month,
+              title: `📋 Новый контракт: ${nc.title}`,
+              body: nc.description,
+              companyId: nc.clientCompanyId,
+              category: 'contract',
+            },
+            ...news,
+          ];
+          log.push({
             monthIndex: month,
-            title: `📋 Новый контракт: ${nc.title}`,
-            body: nc.description,
-            companyId: nc.clientCompanyId,
-            category: 'contract',
-          },
-          ...news,
-        ];
-      }
+            processor: 'contracts',
+            category: 'event',
+            entityType: 'contract',
+            entityId: nc.id,
+            entityName: nc.title,
+            message: `Новый контракт: ${nc.title} (награда ${nc.reward} ₽)`,
+            meta: { reward: Number(nc.reward), resource: nc.resourceId, qty: nc.requiredQuantity },
+          });
+        }
     }
-
     // ── [§11.2] Спасательные контракты для компаний с упавшим HealthIndex ──
     // Триггер: HI < 0.70 (см. RESCUE_HI_THRESHOLD в health.ts).
     // Один rescue-контракт на компанию, cap общий = 40 (30 обычных + 10 rescue).
@@ -2227,28 +2448,41 @@ const contractsProcessor: MonthlyProcessor<GameState> = {
     );
     if (rescue.length > 0) {
       contracts = [...rescue, ...contracts].slice(0, 40);
-      for (const rc of rescue) {
-        news = [
-          {
-            id: `news_rescue_${rc.id}`,
+        for (const rc of rescue) {
+          news = [
+            {
+              id: `news_rescue_${rc.id}`,
+              monthIndex: month,
+              title: rc.title,   // уже с эмодзи 🚨
+              body: rc.description,
+              companyId: rc.clientCompanyId,
+              category: 'contract',
+            },
+            ...news,
+          ];
+          log.push({
             monthIndex: month,
-            title: rc.title,   // уже с эмодзи 🚨
-            body: rc.description,
-            companyId: rc.clientCompanyId,
-            category: 'contract',
-          },
-          ...news,
-        ];
-      }
+            processor: 'contracts',
+            category: 'event',
+            entityType: 'contract',
+            entityId: rc.id,
+            entityName: rc.title,
+            message: `🚨 Спасательный контракт: ${rc.title} (${rc.rescuedCompanyId})`,
+            meta: {
+              rescuedCompanyId: rc.rescuedCompanyId ?? '',
+              reward: Number(rc.reward),
+            },
+          });
+        }
     }
 
-    return {
-      ...state,
-      contracts,
-      news: news.slice(0, 200),
-    };
-  },
-};
+      return appendProcessLog({
+        ...state,
+        contracts,
+        news: news.slice(0, 200),
+      }, log);
+    },
+  };
 const capitalSnapshotProcessor: MonthlyProcessor<GameState> = {
   id: 'capital-snapshot',
   order: 90,

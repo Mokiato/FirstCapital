@@ -1,10 +1,10 @@
 import { cn } from '../utils/cn';
-import { 
-  Building2, Briefcase, Globe, FileText, 
-  Trophy 
+import {
+  Building2, Briefcase, Globe, FileText,
+  Trophy, ScrollText
 } from 'lucide-react';
 
-export type Tab = 'office' | 'businesses' | 'internet' | 'contracts' | 'rating';
+export type Tab = 'office' | 'businesses' | 'internet' | 'contracts' | 'rating' | 'journal';
 
 const BASE_TABS: { id: Tab; label: string; icon: any }[] = [
   { id: 'office', label: 'Офис', icon: Building2 },
@@ -12,6 +12,7 @@ const BASE_TABS: { id: Tab; label: string; icon: any }[] = [
   { id: 'internet', label: 'Интернет', icon: Globe },
   { id: 'contracts', label: 'Контракты', icon: FileText },
   { id: 'rating', label: 'Рейтинг', icon: Trophy },
+  { id: 'journal', label: 'Журнал', icon: ScrollText },
 ];
 
 export default function Sidebar({ active, onChange }: { active: Tab; onChange: (t: Tab) => void }) {

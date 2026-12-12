@@ -2,12 +2,14 @@ import React from 'react';
 import { useGameStore } from '../game/store';
 import { CAREERS } from '../data/careers';
 import { formatMoney } from '../utils/format';
-import { getCompanyLevel } from '../game/selectors';
+import { getPlayerLevel } from '../game/selectors';
 import Modal from './Modal';
 
 export const JobMarketModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ isOpen, onClose }) => {
   const state = useGameStore();
-  const companyLevel = getCompanyLevel(state);
+  // [Задача 2] Работы открываются от уровня ИГРОКА (опыт профессий),
+  // а не от уровня компании (бизнесы).
+  const companyLevel = getPlayerLevel(state);
 
   const handleHire = (careerId: string) => {
     state.changeCareer(careerId);

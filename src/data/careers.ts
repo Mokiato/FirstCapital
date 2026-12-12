@@ -17,7 +17,7 @@ const MULT = [1, 1.5, 2.2, 3.2, 4.5, 6.5, 9, 13, 20];
 
 export const CAREERS: CareerDef[] = [
   {
-    id: 'waiter', name: 'Официант', sphere: 'Сервис', energyCost: 20, baseIncome: 25_000, unlockCompanyLevel: 1,
+    id: 'waiter', name: 'Официант', sphere: 'Сервис', energyCost: 20, baseIncome: 7_500, unlockCompanyLevel: 1,
     levels: ['Стажёр', 'Помощник официанта', 'Официант', 'Старший официант', 'Метрдотель', 'Управляющий залом', 'Менеджер ресторана', 'Директор сети', 'Владелец ресторана'],
     levelMultipliers: MULT,
     levelBonuses: [

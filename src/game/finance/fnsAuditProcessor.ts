@@ -14,6 +14,8 @@
 
 import type { GameState } from '../store';
 import type { MonthlyProcessor } from '../simulation/monthlyKernel';
+import { appendProcessLog } from '../debug/processLog';
+import type { ProcessLogEntry } from '../domain/types';
 // (импорты удалены — не использовались, см. TS6133)
 
 /** [§9.3] Скорость роста внимания ФНС в оптимизации. */
@@ -112,11 +114,31 @@ export const fnsAuditProcessor: MonthlyProcessor<GameState> = {
       };
     });
 
-    return {
+    // [Отладка] Логируем рост индекса ФНС и проверки
+    const log: Array<Omit<ProcessLogEntry, 'id'>> = [];
+    for (const b of updatedBusinesses) {
+      if (b.taxRegime !== 'optimization') continue;
+      const prevIdx = state.businesses.find((x) => x.id === b.id)?.fnsAttentionIndex ?? 0;
+      const newIdx = b.fnsAttentionIndex ?? 0;
+      if (Math.abs(newIdx - prevIdx) > 0.001) {
+        log.push({
+          monthIndex: month,
+          processor: 'fns-audit',
+          category: 'state',
+          entityType: 'business',
+          entityId: b.id,
+          entityName: b.name,
+          message: `${b.name}: индекс ФНС ${(prevIdx * 100).toFixed(1)}% → ${(newIdx * 100).toFixed(1)}%${newIdx === 0 ? ' (сброс после проверки)' : ''}`,
+          meta: { prevIndex: prevIdx, newIndex: newIdx },
+        });
+      }
+    }
+
+    return appendProcessLog({
       ...state,
       businesses: updatedBusinesses,
       financeJournal: journal,
       news,
-    };
+    }, log);
   },
 };

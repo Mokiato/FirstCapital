@@ -13,6 +13,8 @@ export interface SelectorState {
   businesses: import('./domain/types').BusinessRuntime[];
   ownedProperty: string[];
   ownedTransport: string[];
+  /** [Задача 2] Прогресс по профессиям — для уровня игрока. */
+  careerProgress?: Record<string, import('./domain/types').CareerProgress>;
 }
 
 /** Репутация от купленного транспорта (влияет на конкурентный спрос). */
@@ -191,4 +193,44 @@ export function getOfficeBonuses(state: GameState): OfficeBonuses {
   result.fineReduction = Math.min(0.50, 1 - fineProduct);       // §12.2: кап ≤50%
 
   return result;
+}
+/**
+ * [Задача 2] Уровень игрока — растёт от опыта во всех профессиях.
+ * playerLevel = floor(totalExperience / 100) + 1
+ * totalExperience = сумма experience по всем careerProgress.
+ *
+ * На старте: 0 опыта → уровень 1.
+ * 100 опыта (10 кликов «Работать» в одной профессии) → уровень 2.
+ */
+export function getPlayerLevel(state: SelectorState): number {
+  const totalExp = Object.values(state.careerProgress ?? {}).reduce(
+    (sum, prog) => sum + (prog.experience ?? 0),
+    0,
+  );
+  return Math.floor(totalExp / 100) + 1;
+}
+
+/**
+ * [Задача 3] Прогресс до следующего уровня игрока.
+ * Возвращает { level, current, next, percent } для прогресс-бара в TopBar.
+ */
+export function getPlayerLevelProgress(state: SelectorState): {
+  level: number;
+  current: number;
+  next: number;
+  percent: number;
+} {
+  const totalExp = Object.values(state.careerProgress ?? {}).reduce(
+    (sum, prog) => sum + (prog.experience ?? 0),
+    0,
+  );
+  const level = Math.floor(totalExp / 100) + 1;
+  const current = totalExp % 100;
+  const next = 100;
+  return {
+    level,
+    current,
+    next,
+    percent: next > 0 ? (current / next) * 100 : 0,
+  };
 }
