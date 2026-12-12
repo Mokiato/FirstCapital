@@ -1,6 +1,5 @@
-import { create } from 'zustand';
+﻿import { create } from 'zustand';
 import { toast } from 'sonner';
-import type { Quest } from '../types';
 import { CAREERS_BY_ID } from '../data/careers';
 import { useClockStore } from './simulation/clockStore';
 import { getMonthLabel } from './simulation/clock';
@@ -37,22 +36,14 @@ import { EMPLOYEE_ROLES_BY_ID, isManagementRole, computeWorkerSalaries } from '.
 import { getRemainingNpcDemand } from './economy/npcDemand';
 import { trimProcessLog } from './debug/processLog';
 
-import type {
-  WarehouseRuntime, WarehouseEmployee, WarehouseRole, RentalOffer, RentedProperty,
-} from './domain/warehouseTypes';
+import type { WarehouseRuntime, WarehouseEmployee, WarehouseRole, RentalOffer } from './domain/warehouseTypes';
 import type { EnterpriseRuntime } from './domain/enterpriseTypes';
-import type {
-  Money, CapitalSnapshot, BusinessRuntime, Warehouse, PendingDelivery,
-  ActiveEvent, NewsItem, ContractRuntime, MarketCompany, StockPosition,
-  LoanRuntime, FundPosition, BondPosition, MetalPosition, FixedDeposit,
-  ProcessLogEntry,
-} from './domain/types';
+import type { Money, Warehouse, PendingDelivery, EmployeeRuntime, EmployeeRole, FixedDeposit, CapitalSnapshot } from './domain/types';
 import {
   hireEmployee as hireEmployeeEngine,
   dismissEmployee as dismissEmployeeEngine,
 } from './staff/employeeEngine';
 import { acceptContract as acceptContractEngine, deliverContractGoods } from './contracts/contractEngine';
-import type { EmployeeRuntime, EmployeeRole } from './domain/types';
 import {
   businessDefToRuntime,
   findDefForRuntime,
@@ -85,361 +76,30 @@ import {
   toDecimal,
   formatMoney,
 } from './domain/money';
-import {
-  getCompanyLevel,
-  getCompanyRating,
-  type RatingRow,
-  type SelectorState,
-} from './selectors';
-import type { CompetitorRuntime, CareerProgress } from './domain/types';
+import { getCompanyLevel, getCompanyRating } from './selectors';
 import { ACHIEVEMENTS, pickDailyQuests, QUEST_POOL } from './questsAndAchievements';
 import { saveToStorage } from './persistence/save';
 import { browserStorage } from './persistence/browserStorage';
-import {
-  applyWalletTransaction,
-  type LedgerEntry,
-  type LedgerDirection,
-} from './economy/ledger';
+import { applyWalletTransaction } from './economy/ledger';
 
 function todayKey(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-export interface Notification {
-  id: string;
-  text: string;
-  timestamp: number;
-}
-export interface GameState extends SelectorState {
-  companyName: string;
-  avatarEmoji: string;
-  balance: number;
-  /** Decimal-версия баланса. Единственный источник правды для денег. */
-  balanceDecimal: Money;
-  /** Журнал финансовых операций игрока (основной кошелёк). */
-  financeJournal: LedgerEntry[];
-  /** Сколько последних месяцев журнала хранить. */
-  financeJournalKeepMonths: number;
-  /** [Отладка] Журнал всех процессов месяца: начисления, списания, изменения состояния. */
-  processLog: ProcessLogEntry[];
-  /** Сколько последних игровых месяцев журнала процессов хранить. */
-  processLogKeepMonths: number;
-  totalGameMonths: number;
-  bitcoins: number;
-  bankDeposit: number;
-  totalEarned: number;
-  lifetimeGames: number;
-  lifetimeUpgrades: number;
-  savingsBalance: Money; // Накопительный счёт
-  fixedDeposits: FixedDeposit[]; // До 10 штук
-  registeredAt: number;
-  quests: Quest[];
-  questsDate: string;
-  achievementsClaimed: string[];
-  settings: { theme: 'dark' | 'light'; sound: boolean; haptics: boolean };
-  notifications: Notification[];
-  // TODO(Блок 1): удалить оффлайн-доход. ТЗ запрещает оффлайн-прогресс.
-  // Рефакторинг store, удаление полей и связанного UI — Блок 1.
-  favoriteBusinesses: string[];
-
-  // ========== НОВОЕ (Блок 3: Статистика) ==========
-  /** Снимки капитала по завершённым игровым месяцам. Хранится до 120 месяцев. */
-  capitalSnapshots: CapitalSnapshot[];
-    // ========== НОВОЕ (Блок 4: Бизнесы) ==========
-  /** Рантайм-состояние бизнесов (новые BusinessRuntime). */
-  businesses: BusinessRuntime[];
-    /** Все склады игрока (малый, средний, большой, огромный). */
-  warehouses: WarehouseRuntime[];
-    /** Все производства и офисные компании игрока. */
-  enterprises: EnterpriseRuntime[];
-  /** ID купленного офиса, назначенного головным (или null). */
-  headOfficeId: string | null;
-
-  /** Режим использования недвижимости: personal | rent. */
-  propertyMode: Record<string, 'personal' | 'rent'>;
-
-  /** Активные предложения арендаторов (пока игрок не выбрал). */
-  activeRentalOffers: Record<string, RentalOffer[]>;
-
-  /** Сданные в аренду объекты. */
-  rentedProperties: Record<string, RentedProperty>;
-    /** Отложенные доставки ресурсов (прибывают в указанный игровой месяц). */
-  pendingDeliveries: PendingDelivery[];
-    // ========== НОВОЕ (Блок 7: Сотрудники) ==========
-  /** Все сотрудники, привязанные к бизнесам. */
-  employees: EmployeeRuntime[];
-    /** Игра окончена (банкротство после ликвидации активов). */
-  gameOver: boolean;
-  /** Сколько единиц каждого ресурса NPC купил в текущем игровом месяце. */
-  monthlyNpcSold: Record<string, number>;
-
-  /** Макроэкономический индекс рынка 0.90–1.10 (GDD §5.1). */
-  marketIndex: number;
-
-  /** Нанять сотрудника на бизнес. Возвращает { ok, reason }. */
-  hireEmployee: (businessId: string, role: EmployeeRole) => { ok: boolean; reason?: string };
-  // ========== УПРАВЛЕНИЕ СКЛАДАМИ ==========
-  renameWarehouse: (warehouseId: string, name: string) => void;
-  hireWarehouseEmployee: (warehouseId: string, role: WarehouseRole) => { ok: boolean; reason?: string };
-  dismissWarehouseEmployee: (warehouseId: string, employeeId: string) => void;
-  buyWarehouseTruck: (warehouseId: string) => { ok: boolean; reason?: string };
-    /** Устранить событие на складе (заплатить стоимость ремонта). */
-  resolveWarehouseEvent: (warehouseId: string) => { ok: boolean; reason?: string };
-  /** Продать ресурс со склада: B2B 0.90× в пределах спроса, слив 0.45× сверх. */
-  sellResourceFromWarehouse: (warehouseId: string, resourceId: string, quantity: number) => { ok: boolean; reason?: string; total?: string };
-  /** Оплатить счёт за обслуживание своего парка (расходники fuel/parts/lubricants). */
-  payFleetInvoice: (warehouseId: string) => { ok: boolean; reason?: string };
-    // ========== ПРОИЗВОДСТВА И ОФИСНЫЕ КОМПАНИИ ==========
-  /** Открыть производство в купленном промпомещении. */
-  openProduction: (premisesId: string, productionId: string) => { ok: boolean; reason?: string };
-  /** Открыть офисную компанию в купленном офисе. */
-  openOfficeCompany: (officeId: string, companyId: string) => { ok: boolean; reason?: string };
-  /** Закрыть производство или офисную компанию (помещение остаётся у игрока). */
-  closeEnterprise: (enterpriseId: string) => { ok: boolean; reason?: string };
-  /** Частично обновить поля предприятия (страховка, распределение продукции и т.п.). */
-  updateEnterprise: (enterpriseId: string, patch: Partial<EnterpriseRuntime>) => void;
-  /** Назначить головной офис (или снять, передав null). */
-  setHeadOffice: (officeId: string | null) => void;
-  /** Распределение продукции производства: resourceId → {toWarehouse, toSell}. */
-  setProductionDistribution: (
-    enterpriseId: string,
-    resourceId: string,
-    toWarehouse: number,
-    toSell: number,
-  ) => void;
-    /** Нанять сотрудника в предприятие (производство или офисную компанию). */
-  hireEnterpriseEmployee: (
-    enterpriseId: string,
-    role: EmployeeRole,
-  ) => { ok: boolean; reason?: string };
-    linkWarehouseToEnterprise: (enterpriseId: string, warehouseId: string) => { ok: boolean; reason?: string };
-  unlinkWarehouseFromEnterprise: (enterpriseId: string) => void;
-  /** Уволить сотрудника предприятия. */
-  dismissEnterpriseEmployee: (employeeId: string) => void;
-    /** Привязать бизнес к складу (для опта и автоматизации). */
-  linkWarehouseToBusiness: (businessId: string, warehouseId: string) => { ok: boolean; reason?: string };
-  /** Отвязать бизнес от склада (вернуть к рознице). */
-  unlinkWarehouseFromBusiness: (businessId: string) => void;
-
-  // ========== АРЕНДА НЕДВИЖИМОСТИ ==========
-  togglePropertyMode: (propertyId: string) => void;
-  findTenants: (propertyId: string) => void;
-  acceptTenant: (propertyId: string, offerId: string) => { ok: boolean; reason?: string };
-  evictTenant: (propertyId: string) => { ok: boolean; reason?: string };
-  /** Уволить сотрудника по id. */
-  dismissEmployee: (employeeId: string) => void;
-    // ========== НОВОЕ (Блок 8: События и контракты) ==========
-  /** Активные события (с датой окончания). */
-  activeEvents: ActiveEvent[];
-  /** Новостная лента (хранится 12 игровых месяцев). */
-  news: NewsItem[];
-  /** Все контракты (доступные / активные / завершённые / проваленные). */
-  contracts: ContractRuntime[];
-
-  /** Принять контракт (available → active). */
-  acceptContract: (contractId: string) => void;
-  /** Доставить товар по контракту с указанного склада. */
-  deliverContract: (
-    contractId: string,
-    quantity: number,
-    warehouseId: string,
-  ) => { ok: boolean; reason?: string; deliveredNow?: number; completed?: boolean };
-
-  /** Обработать прибытие доставок к указанному месяцу. Вызывается из onCompletedMonths. */
-  tickDeliveries: (currentMonth: number) => void;
-
-  /** Открыть бизнес по defId. premisesMode — rent или owned. */
-  openBusiness: (
-    defId: string,
-    premisesMode: 'rent' | 'owned',
-    operatingCapital: number,
-  ) => { ok: boolean; reason?: string };
-
-  /** Повысить уровень бизнеса (улучшение). */
-  upgradeBusinessRuntime: (instanceId: string) => { ok: boolean; reason?: string };
-
-  /** Перевести деньги из бизнеса в основной кошелёк. */
-  withdrawFromBusiness: (instanceId: string, amount: number) => { ok: boolean; reason?: string };
-    /** Пополнить кассу бизнеса из кошелька игрока. */
-  addToBusinessCash: (instanceId: string, amount: number) => { ok: boolean; reason?: string };
-    /** Оформить корзину из Оптового магазина. mode: 'retail' | 'wholesale'. */
-  checkoutCart: (
-    items: Array<{ resourceId: string; quantity: number }>,
-    mode: 'retail' | 'wholesale',
-    target: { type: 'warehouse'; warehouseId: string } | { type: 'business'; businessId: string },
-  ) => { ok: boolean; reason?: string; total?: string };
-  /** Захватить снимок текущего капитала за текущий игровой месяц. */
-  captureCapitalSnapshot: () => void;
-  
-  // ========== Игровое время (GDD v2.0 §3.1: 1 ход = 1 месяц) ==========
-  onCompletedMonths: (completedMonths: number[]) => void;
-
-  /** Завершить текущий месяц: Фаза 3 (закрытие) → Фаза 1 (новый месяц, рынок). */
-  endTurn: () => void;
-
-  /** Месячная переоценка акций. Один вызов на ход (из endTurn). */
-  tickMarketPrices: () => void;    // ========== НОВОЕ (Блок 9: Новый рынок акций) ==========
-  /** Полноценный рынок 80 компаний (MarketCompany из domain). */
-  marketCompanies: MarketCompany[];
-  /** Индекс последнего месячного тика рынка (== totalGameMonths на момент тика). */
-  lastMarketTickIndex: number;    // ========== НОВОЕ (Блок 10: Конкуренты и рейтинг) ==========
-  /** Активные NPC-конкуренты (не более 20). */
-  competitors: CompetitorRuntime[];
-  /** Кредиты игрока (активные, погашенные, дефолтные). */
-  loans: LoanRuntime[];
-  /** Кредитный рейтинг (0–1000). */
-  creditScore: number;
-    // ========== НОВОЕ (Блок 12: Фонды, облигации, металлы) ==========
-  funds: FundPosition[];
-  bonds: BondPosition[];
-  metals: MetalPosition[];
-
-  /** Пополнить фонд. */
-  buyFund: (
-    fundId: string,
-    amount: number,
-  ) => { ok: boolean; reason?: string };
-
-  /** Вывести средства из фонда. */
-  withdrawFund: (
-    fundId: string,
-    amount: number,
-  ) => { ok: boolean; reason?: string };
-
-  /** Купить облигации. */
-  buyBond: (
-    bondId: string,
-    quantity: number,
-  ) => { ok: boolean; reason?: string };
-
-  /** Купить металл на сумму (в рублях). */
-  buyMetal: (
-    metalId: string,
-    amount: number,
-  ) => { ok: boolean; reason?: string };
-
-  /** Продать металл. */
-  sellMetal: (
-    metalId: string,
-    quantity: number,
-  ) => { ok: boolean; reason?: string };
-
-  /** Месячная прибыль игрока (база для расчёта кредитного лимита). */
-  getMonthlyProfit: () => Money;
-
-  /** Коэффициент лимита по текущему рейтингу. */
-  getCreditRatingCoefficient: () => number;
-  /** Пополнить накопительный счёт. */
-  depositToSavings: (amount: number) => { ok: boolean; reason?: string };
-  /** Снять с накопительного счёта (проценты сохраняются). */
-  withdrawFromSavings: (amount: number) => { ok: boolean; reason?: string };
-  /** Открыть срочный вклад (max 10 активных). */
-  openFixedDeposit: (amount: number, termMonths: number) => { ok: boolean; reason?: string };
-  /** Закрыть срочный вклад досрочно (только тело, без %). */
-  closeFixedDeposit: (id: string) => { ok: boolean; reason?: string };
-  /** Взять кредит. Возвращает { ok, reason } или { ok, loan }. */
-  applyForLoan: (
-    amount: number,
-    termMonths: number,
-  ) => { ok: boolean; reason?: string };
-
-  /** Досрочно погасить активный кредит. */
-  repayLoanEarly: () => { ok: boolean; reason?: string };
-
-  /** Текущий чистый капитал игрока (Money). */
-  getPlayerCapital: () => Money;
-
-  /** Рейтинг: игрок + топ-N компаний по капиталу. */
-  getCompanyRating: (limit?: number) => RatingRow[];
-  /** Портфель игрока в новой модели. */
-  marketPositions: StockPosition[];
-  /** Индекс минутного тика (для истории PricePoint). */
-  marketTickMinuteIndex: number;
-
-  /** Купить акции по companyId (новый метод). */
-  buyShares: (companyId: string, shares: number) => { ok: boolean; reason?: string };
-  /** Продать акции по companyId. */
-  sellShares: (companyId: string, shares: number) => { ok: boolean; reason?: string; profit?: string };
-  // TODO(Блок 1): удалить бустеры. ТЗ запрещает бустеры в игре.
-  // Рефакторинг store, удаление полей и связанного UI — Блок 1.
-
-  // actions  // TODO(Блок 1): удалить оффлайн-доход. ТЗ запрещает оффлайн-прогресс.
-  // Рефакторинг store, удаление полей и связанного UI — Блок 1.
-  buyProperty: (id: string) => void;
-  buyTransport: (id: string) => void;
-  claimQuest: (id: string) => void;
-  claimAchievement: (id: string) => void;
-  setCompanyName: (name: string) => void;
-  setTheme: (theme: 'dark' | 'light') => void;
-  toggleSetting: (key: 'sound' | 'haptics') => void;
-  setSetting: <K extends keyof GameState['settings']>(
-    key: K,
-    value: GameState['settings'][K]
-  ) => void;
-  toggleFavorite: (id: string) => void;
-  currentCareerId: string | null;
-careerProgress: Record<string, CareerProgress>;
-  energy: number;
-lastRestMonth: number;
-  /** Личный инвентарь: { foodId: quantity }. Отдельно от склада бизнесов. */
-  personalInventory: Record<string, number>;
-changeCareer: (careerId: string) => void;
-workCareer: () => { ok: boolean; reason?: string };
-rest: () => { ok: boolean; reason?: string };
-  /** Купить блюдо в «Доставке на дом» (кладёт в личный инвентарь). */
-  buyFoodItem: (foodId: string, quantity: number) => { ok: boolean; reason?: string };
-  /** Съесть блюдо из инвентаря — восстанавливает энергию. */
-  consumeFoodItem: (foodId: string) => { ok: boolean; reason?: string };
-  pushNotification: (text: string) => void;
-  dismissNotification: (id: string) => void;
-  /** [Отладка] Очистить журнал процессов. */
-  clearProcessLog: () => void;
-  refreshQuestsIfNeeded: () => void;
-
-  // DevTools actions
-  addBalance: (amount: number) => void;
-  hardReset: () => void;
-    /** Записать доход/расход игрока. Обновляет balanceDecimal, balance и журнал. */
-  recordTransaction: (input: {
-    direction: LedgerDirection;
-    amount: Money | number;
-    category: string;
-    description: string;
-    allowNegative?: boolean;
-    relatedEntityId?: string;
-  }) => { ok: boolean; reason?: string };
-
-  /** Получить доход/расход за месяц из журнала. */
-  getMonthLedger: (monthIndex: number) => {
-    income: Money;
-    expenses: Money;
-    net: Money;
-    entries: LedgerEntry[];
-  };
-    /** Доход/расход за месяц, сгруппированные по категориям. */
-  getMonthLedgerByCategory: (monthIndex: number) => {
-    income: Record<string, Money>;
-    expenses: Record<string, Money>;
-  };
-  
-  // ========== НОВОЕ (Блок 1: Игровое время) ==========
-  /** Возвращает payload сохранения (все данные без функций). */
-  getSavePayload: () => Record<string, unknown>;
-  saveGame: () => void;
-  loadGame: (saveData: any) => void;
-}
+import type { GameState, Notification } from './store-types';
+export type { GameState, Notification };
 
 const TRADE_POLICY: TradePolicy = {
   commissionRate: TAXES.brokerFee,
   capitalGainsTaxRate: TAXES.realizedStockProfit,
 };
 /**
- * Взвешенный выбор награды из пула кейса.
- * Возвращает { type, amount, cosmeticId? } или null.
+ * Р’Р·РІРµС€РµРЅРЅС‹Р№ РІС‹Р±РѕСЂ РЅР°РіСЂР°РґС‹ РёР· РїСѓР»Р° РєРµР№СЃР°.
+ * Р’РѕР·РІСЂР°С‰Р°РµС‚ { type, amount, cosmeticId? } РёР»Рё null.
  */
 export const useGameStore = create<GameState>()((set, get) => ({
-  companyName: 'Моя Империя',
-  avatarEmoji: '🏢',
+  companyName: 'РњРѕСЏ РРјРїРµСЂРёСЏ',
+  avatarEmoji: 'рџЏў',
   balance: 100_000,
   balanceDecimal: '100000',
   financeJournal: [],
@@ -459,8 +119,8 @@ export const useGameStore = create<GameState>()((set, get) => ({
   achievementsClaimed: [],
   settings: { theme: 'dark', sound: true, haptics: true },
   notifications: [],
-  // TODO(Блок 1): удалить оффлайн-доход. ТЗ запрещает оффлайн-прогресс.
-  // Рефакторинг store, удаление полей и связанного UI — Блок 1.
+  // TODO(Р‘Р»РѕРє 1): СѓРґР°Р»РёС‚СЊ РѕС„С„Р»Р°Р№РЅ-РґРѕС…РѕРґ. РўР— Р·Р°РїСЂРµС‰Р°РµС‚ РѕС„С„Р»Р°Р№РЅ-РїСЂРѕРіСЂРµСЃСЃ.
+  // Р РµС„Р°РєС‚РѕСЂРёРЅРі store, СѓРґР°Р»РµРЅРёРµ РїРѕР»РµР№ Рё СЃРІСЏР·Р°РЅРЅРѕРіРѕ UI вЂ” Р‘Р»РѕРє 1.
   favoriteBusinesses: [],
   currentCareerId: null,
   careerProgress: {},
@@ -489,8 +149,8 @@ export const useGameStore = create<GameState>()((set, get) => ({
   funds: [],
   bonds: [],
   metals: [],
-  // TODO(Блок 1): удалить бустеры. ТЗ запрещает бустеры в игре.
-  // Рефакторинг store, удаление полей и связанного UI — Блок 1.
+  // TODO(Р‘Р»РѕРє 1): СѓРґР°Р»РёС‚СЊ Р±СѓСЃС‚РµСЂС‹. РўР— Р·Р°РїСЂРµС‰Р°РµС‚ Р±СѓСЃС‚РµСЂС‹ РІ РёРіСЂРµ.
+  // Р РµС„Р°РєС‚РѕСЂРёРЅРі store, СѓРґР°Р»РµРЅРёРµ РїРѕР»РµР№ Рё СЃРІСЏР·Р°РЅРЅРѕРіРѕ UI вЂ” Р‘Р»РѕРє 1.
   totalGameMonths: 0,
   lastMarketTickIndex: 0,
   savingsBalance: '0',
@@ -504,28 +164,28 @@ export const useGameStore = create<GameState>()((set, get) => ({
       notifications: [{ id: `${Date.now()}_${Math.random()}`, text, timestamp: Date.now() }, ...s.notifications].slice(0, 30),
     })),
 
-  // ========== БЛОК 1: Обработка завершения игровых месяцев ==========
+  // ========== Р‘Р›РћРљ 1: РћР±СЂР°Р±РѕС‚РєР° Р·Р°РІРµСЂС€РµРЅРёСЏ РёРіСЂРѕРІС‹С… РјРµСЃСЏС†РµРІ ==========
 onCompletedMonths: (completedMonths) => {
   if (completedMonths.length === 0) return;
 
   const targetMonth = Math.max(...completedMonths);
-  // ВАЖНО: обновляем месяц ДО процессоров, чтобы recordTransaction,
-  // captureCapitalSnapshot и cooldown'ы (работа, отдых, контракты, кредиты)
-  // работали с правильным monthIndex.
+  // Р’РђР–РќРћ: РѕР±РЅРѕРІР»СЏРµРј РјРµСЃСЏС† Р”Рћ РїСЂРѕС†РµСЃСЃРѕСЂРѕРІ, С‡С‚РѕР±С‹ recordTransaction,
+  // captureCapitalSnapshot Рё cooldown'С‹ (СЂР°Р±РѕС‚Р°, РѕС‚РґС‹С…, РєРѕРЅС‚СЂР°РєС‚С‹, РєСЂРµРґРёС‚С‹)
+  // СЂР°Р±РѕС‚Р°Р»Рё СЃ РїСЂР°РІРёР»СЊРЅС‹Рј monthIndex.
   set({ totalGameMonths: targetMonth });
 
     get().tickDeliveries(targetMonth);
 
     const next = runMonthlyProcessors(get(), completedMonths);
-    // [Отладка] Обрезаем журнал процессов: только последние processLogKeepMonths.
+    // [РћС‚Р»Р°РґРєР°] РћР±СЂРµР·Р°РµРј Р¶СѓСЂРЅР°Р» РїСЂРѕС†РµСЃСЃРѕРІ: С‚РѕР»СЊРєРѕ РїРѕСЃР»РµРґРЅРёРµ processLogKeepMonths.
     const trimmed = trimProcessLog(next, targetMonth);
     set(trimmed);
 
     get().captureCapitalSnapshot();
   },
-  // ========== ХОД ИГРОКА (GDD v2.0 §3.1–3.3) ==========
-  // Кнопка «Завершить месяц»: Фаза 3 — закрытие месяца через процессоры,
-  // затем Фаза 1 — новый месяц: месячная переоценка акций, автосохранение.
+  // ========== РҐРћР” РР“Р РћРљРђ (GDD v2.0 В§3.1вЂ“3.3) ==========
+  // РљРЅРѕРїРєР° В«Р—Р°РІРµСЂС€РёС‚СЊ РјРµСЃСЏС†В»: Р¤Р°Р·Р° 3 вЂ” Р·Р°РєСЂС‹С‚РёРµ РјРµСЃСЏС†Р° С‡РµСЂРµР· РїСЂРѕС†РµСЃСЃРѕСЂС‹,
+  // Р·Р°С‚РµРј Р¤Р°Р·Р° 1 вЂ” РЅРѕРІС‹Р№ РјРµСЃСЏС†: РјРµСЃСЏС‡РЅР°СЏ РїРµСЂРµРѕС†РµРЅРєР° Р°РєС†РёР№, Р°РІС‚РѕСЃРѕС…СЂР°РЅРµРЅРёРµ.
   endTurn: () => {
     const s = get();
     if (s.gameOver) return;
@@ -536,21 +196,21 @@ onCompletedMonths: (completedMonths) => {
     get().saveGame();
 
     toast.success(getMonthLabel(closedMonth), {
-      description: 'Месяц закрыт. Отчёты и рынок обновлены.',
+      description: 'РњРµСЃСЏС† Р·Р°РєСЂС‹С‚. РћС‚С‡С‘С‚С‹ Рё СЂС‹РЅРѕРє РѕР±РЅРѕРІР»РµРЅС‹.',
     });
   },
 
-  // ========== БЛОК 9: Месячный тик рынка (12 тиков/год, GDD §3.1) ==========
+  // ========== Р‘Р›РћРљ 9: РњРµСЃСЏС‡РЅС‹Р№ С‚РёРє СЂС‹РЅРєР° (12 С‚РёРєРѕРІ/РіРѕРґ, GDD В§3.1) ==========
   tickMarketPrices: () => {
     const s = get();
     const monthIndex = s.totalGameMonths;
 
-    // Не более одного тика на игровой месяц.
+    // РќРµ Р±РѕР»РµРµ РѕРґРЅРѕРіРѕ С‚РёРєР° РЅР° РёРіСЂРѕРІРѕР№ РјРµСЃСЏС†.
     if (monthIndex <= s.lastMarketTickIndex) return;
 
     const activeEvents = s.activeEvents ?? [];
 
-    // ── 1. [§11.1] Пересчёт HealthIndex и накопление сигналов ──
+    // в”Ђв”Ђ 1. [В§11.1] РџРµСЂРµСЃС‡С‘С‚ HealthIndex Рё РЅР°РєРѕРїР»РµРЅРёРµ СЃРёРіРЅР°Р»РѕРІ в”Ђв”Ђ
     const companiesWithHI = s.marketCompanies.map((c) => {
       const prevHI = c.healthIndex ?? computeHealthIndex(c);
       const newHI = computeHealthIndex(c);
@@ -562,10 +222,10 @@ onCompletedMonths: (completedMonths) => {
       const prevHI = c.previousHealthIndex ?? 1.0;
       const newHI = c.healthIndex ?? 1.0;
 
-      // Прирост цены от изменения HI (0.50 → 1.05 даёт ×2.1 → §11.2)
+      // РџСЂРёСЂРѕСЃС‚ С†РµРЅС‹ РѕС‚ РёР·РјРµРЅРµРЅРёСЏ HI (0.50 в†’ 1.05 РґР°С‘С‚ Г—2.1 в†’ В§11.2)
       const hiReturn = prevHI > 0 ? newHI / prevHI - 1 : 0;
 
-      // Прирост цены от событий (анонс 65% + реализация 35% × HI)
+      // РџСЂРёСЂРѕСЃС‚ С†РµРЅС‹ РѕС‚ СЃРѕР±С‹С‚РёР№ (Р°РЅРѕРЅСЃ 65% + СЂРµР°Р»РёР·Р°С†РёСЏ 35% Г— HI)
       const efNow = getEventExpectationFactor(activeEvents, c.id, monthIndex, newHI);
       const efPrev = getEventExpectationFactor(activeEvents, c.id, monthIndex - 1, newHI);
       const eventReturn = efPrev > 0 ? efNow / efPrev - 1 : 0;
@@ -576,7 +236,7 @@ onCompletedMonths: (completedMonths) => {
       }
     }
 
-    // ── 2. Тик рынка (только price/history — HI уже пересчитан) ──
+    // в”Ђв”Ђ 2. РўРёРє СЂС‹РЅРєР° (С‚РѕР»СЊРєРѕ price/history вЂ” HI СѓР¶Рµ РїРµСЂРµСЃС‡РёС‚Р°РЅ) в”Ђв”Ђ
     const nextCompanies = tickMarket(companiesWithHI, {
       minuteIndex: monthIndex,
       monthIndex,
@@ -588,7 +248,7 @@ onCompletedMonths: (completedMonths) => {
       lastMarketTickIndex: monthIndex,
       marketTickMinuteIndex: monthIndex,
     });
-  },  // ========== БЛОК 1: Загрузка сохранения ==========
+  },  // ========== Р‘Р›РћРљ 1: Р—Р°РіСЂСѓР·РєР° СЃРѕС…СЂР°РЅРµРЅРёСЏ ==========
   getSavePayload: () => {
     const s = get();
     const payload: Record<string, unknown> = {};
@@ -600,21 +260,21 @@ onCompletedMonths: (completedMonths) => {
     }
     return payload;
   },
-    // ========== ВКЛАДЫ ==========
+    // ========== Р’РљР›РђР”Р« ==========
   depositToSavings: (amount) => {
     const s = get();
-    if (amount <= 0) return { ok: false, reason: 'Сумма должна быть больше 0' };
+    if (amount <= 0) return { ok: false, reason: 'РЎСѓРјРјР° РґРѕР»Р¶РЅР° Р±С‹С‚СЊ Р±РѕР»СЊС€Рµ 0' };
     if (moneyToNumber(s.balanceDecimal) < amount) {
-      return { ok: false, reason: 'Недостаточно средств' };
+      return { ok: false, reason: 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ' };
     }
 
     const tx = get().recordTransaction({
       direction: 'expense',
       amount,
       category: 'savings_deposit',
-      description: 'Пополнение накопительного счёта',
+      description: 'РџРѕРїРѕР»РЅРµРЅРёРµ РЅР°РєРѕРїРёС‚РµР»СЊРЅРѕРіРѕ СЃС‡С‘С‚Р°',
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     set((st) => ({
       savingsBalance: moneyAdd(st.savingsBalance, String(amount)),
@@ -624,18 +284,18 @@ onCompletedMonths: (completedMonths) => {
 
   withdrawFromSavings: (amount) => {
     const s = get();
-    if (amount <= 0) return { ok: false, reason: 'Сумма должна быть больше 0' };
+    if (amount <= 0) return { ok: false, reason: 'РЎСѓРјРјР° РґРѕР»Р¶РЅР° Р±С‹С‚СЊ Р±РѕР»СЊС€Рµ 0' };
     if (Number(s.savingsBalance) < amount) {
-      return { ok: false, reason: 'Недостаточно на счёте' };
+      return { ok: false, reason: 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ РЅР° СЃС‡С‘С‚Рµ' };
     }
 
     const tx = get().recordTransaction({
       direction: 'income',
       amount,
       category: 'savings_withdraw',
-      description: 'Снятие с накопительного счёта',
+      description: 'РЎРЅСЏС‚РёРµ СЃ РЅР°РєРѕРїРёС‚РµР»СЊРЅРѕРіРѕ СЃС‡С‘С‚Р°',
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     set((st) => ({
       savingsBalance: moneySub(st.savingsBalance, String(amount)),
@@ -645,18 +305,18 @@ onCompletedMonths: (completedMonths) => {
 
   openFixedDeposit: (amount, termMonths) => {
     const s = get();
-    if (amount <= 0) return { ok: false, reason: 'Сумма должна быть больше 0' };
+    if (amount <= 0) return { ok: false, reason: 'РЎСѓРјРјР° РґРѕР»Р¶РЅР° Р±С‹С‚СЊ Р±РѕР»СЊС€Рµ 0' };
     if (![3, 6, 12].includes(termMonths)) {
-      return { ok: false, reason: 'Срок: 3, 6 или 12 месяцев' };
+      return { ok: false, reason: 'РЎСЂРѕРє: 3, 6 РёР»Рё 12 РјРµСЃСЏС†РµРІ' };
     }
     if (s.fixedDeposits.length >= 10) {
-      return { ok: false, reason: 'Максимум 10 активных вкладов' };
+      return { ok: false, reason: 'РњР°РєСЃРёРјСѓРј 10 Р°РєС‚РёРІРЅС‹С… РІРєР»Р°РґРѕРІ' };
     }
     if (moneyToNumber(s.balanceDecimal) < amount) {
-      return { ok: false, reason: 'Недостаточно средств' };
+      return { ok: false, reason: 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ' };
     }
 
-    // [§10.2] Ставка строго из DEPOSIT_RATES_BY_TERM (0.5 / 0.7 / 0.9 %/мес).
+    // [В§10.2] РЎС‚Р°РІРєР° СЃС‚СЂРѕРіРѕ РёР· DEPOSIT_RATES_BY_TERM (0.5 / 0.7 / 0.9 %/РјРµСЃ).
     const term = termMonths as DepositTermMonths;
     const monthlyRate = getDepositMonthlyRate(term);
 
@@ -664,9 +324,9 @@ onCompletedMonths: (completedMonths) => {
       direction: 'expense',
       amount,
       category: 'deposit_open',
-      description: `Срочный вклад на ${termMonths} мес`,
+      description: `РЎСЂРѕС‡РЅС‹Р№ РІРєР»Р°Рґ РЅР° ${termMonths} РјРµСЃ`,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     const deposit: FixedDeposit = {
       id: `dep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -677,8 +337,8 @@ onCompletedMonths: (completedMonths) => {
     };
 
     set((st) => ({ fixedDeposits: [...st.fixedDeposits, deposit] }));
-    toast.success(`Вклад открыт: ${formatMoney(String(amount))}`, {
-      description: `Срок ${termMonths} мес · +${(monthlyRate * 100).toFixed(1)}%/мес`,
+    toast.success(`Р’РєР»Р°Рґ РѕС‚РєСЂС‹С‚: ${formatMoney(String(amount))}`, {
+      description: `РЎСЂРѕРє ${termMonths} РјРµСЃ В· +${(monthlyRate * 100).toFixed(1)}%/РјРµСЃ`,
     });
     return { ok: true };
   },
@@ -686,21 +346,21 @@ onCompletedMonths: (completedMonths) => {
   closeFixedDeposit: (id) => {
     const s = get();
     const deposit = s.fixedDeposits.find((d) => d.id === id);
-    if (!deposit) return { ok: false, reason: 'Вклад не найден' };
+    if (!deposit) return { ok: false, reason: 'Р’РєР»Р°Рґ РЅРµ РЅР°Р№РґРµРЅ' };
 
     const tx = get().recordTransaction({
       direction: 'income',
       amount: deposit.amount,
       category: 'deposit_close_early',
-      description: 'Досрочное закрытие вклада (без %)',
+      description: 'Р”РѕСЃСЂРѕС‡РЅРѕРµ Р·Р°РєСЂС‹С‚РёРµ РІРєР»Р°РґР° (Р±РµР· %)',
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     set((st) => ({
       fixedDeposits: st.fixedDeposits.filter((d) => d.id !== id),
     }));
-    toast.info('Вклад закрыт досрочно', {
-      description: 'Проценты не начислены',
+    toast.info('Р’РєР»Р°Рґ Р·Р°РєСЂС‹С‚ РґРѕСЃСЂРѕС‡РЅРѕ', {
+      description: 'РџСЂРѕС†РµРЅС‚С‹ РЅРµ РЅР°С‡РёСЃР»РµРЅС‹',
     });
     return { ok: true };
   },
@@ -708,20 +368,20 @@ onCompletedMonths: (completedMonths) => {
     buyFund: (fundId, amount) => {
     const s = get();
     const def = FUND_DEFINITIONS_BY_ID[fundId];
-    if (!def) return { ok: false, reason: 'Фонд не найден' };
-    if (amount <= 0) return { ok: false, reason: 'Сумма должна быть больше 0' };
+    if (!def) return { ok: false, reason: 'Р¤РѕРЅРґ РЅРµ РЅР°Р№РґРµРЅ' };
+    if (amount <= 0) return { ok: false, reason: 'РЎСѓРјРјР° РґРѕР»Р¶РЅР° Р±С‹С‚СЊ Р±РѕР»СЊС€Рµ 0' };
     if (moneyToNumber(s.balanceDecimal) < amount) {
-      return { ok: false, reason: 'Недостаточно средств' };
+      return { ok: false, reason: 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ' };
     }
 
     const tx = get().recordTransaction({
       direction: 'expense',
       amount,
       category: 'fund_deposit',
-      description: `Фонд: ${def.name}`,
+      description: `Р¤РѕРЅРґ: ${def.name}`,
       relatedEntityId: fundId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     const existing = s.funds.find((f) => f.fundId === fundId);
     const nextPosition = addMoneyToFund(existing, fundId, String(amount));
@@ -737,20 +397,20 @@ onCompletedMonths: (completedMonths) => {
   withdrawFund: (fundId, amount) => {
     const s = get();
     const existing = s.funds.find((f) => f.fundId === fundId);
-    if (!existing) return { ok: false, reason: 'Фонд не найден в портфеле' };
-    if (amount <= 0) return { ok: false, reason: 'Сумма должна быть больше 0' };
+    if (!existing) return { ok: false, reason: 'Р¤РѕРЅРґ РЅРµ РЅР°Р№РґРµРЅ РІ РїРѕСЂС‚С„РµР»Рµ' };
+    if (amount <= 0) return { ok: false, reason: 'РЎСѓРјРјР° РґРѕР»Р¶РЅР° Р±С‹С‚СЊ Р±РѕР»СЊС€Рµ 0' };
 
     const result = withdrawFromFundEngine(existing, String(amount));
-    if (!result.ok) return { ok: false, reason: 'Недостаточно средств в фонде' };
+    if (!result.ok) return { ok: false, reason: 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ РІ С„РѕРЅРґРµ' };
 
     const tx = get().recordTransaction({
       direction: 'income',
       amount: result.withdrawn,
       category: 'fund_withdraw',
-      description: `Вывод из фонда`,
+      description: `Р’С‹РІРѕРґ РёР· С„РѕРЅРґР°`,
       relatedEntityId: fundId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     const newFunds = s.funds
       .map((f) => (f.fundId === fundId ? result.position : f))
@@ -763,22 +423,22 @@ onCompletedMonths: (completedMonths) => {
   buyBond: (bondId, quantity) => {
     const s = get();
     const def = BOND_DEFINITIONS_BY_ID[bondId];
-    if (!def) return { ok: false, reason: 'Облигация не найдена' };
-    if (quantity <= 0) return { ok: false, reason: 'Количество > 0' };
+    if (!def) return { ok: false, reason: 'РћР±Р»РёРіР°С†РёСЏ РЅРµ РЅР°Р№РґРµРЅР°' };
+    if (quantity <= 0) return { ok: false, reason: 'РљРѕР»РёС‡РµСЃС‚РІРѕ > 0' };
 
     const totalCost = Number(def.purchasePrice) * quantity;
     if (moneyToNumber(s.balanceDecimal) < totalCost) {
-      return { ok: false, reason: 'Недостаточно средств' };
+      return { ok: false, reason: 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ' };
     }
 
     const tx = get().recordTransaction({
       direction: 'expense',
       amount: totalCost,
       category: 'bond_buy',
-      description: `Облигации: ${def.name} × ${quantity}`,
+      description: `РћР±Р»РёРіР°С†РёРё: ${def.name} Г— ${quantity}`,
       relatedEntityId: bondId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     const existing = s.bonds.find((b) => b.bondId === bondId);
     if (existing) {
@@ -815,11 +475,11 @@ onCompletedMonths: (completedMonths) => {
   buyMetal: (metalId, amount) => {
     const s = get();
     const def = getMetalDef(metalId);
-    if (!def) return { ok: false, reason: 'Металл не найден' };
-    if (amount <= 0) return { ok: false, reason: 'Сумма > 0' };
+    if (!def) return { ok: false, reason: 'РњРµС‚Р°Р»Р» РЅРµ РЅР°Р№РґРµРЅ' };
+    if (amount <= 0) return { ok: false, reason: 'РЎСѓРјРјР° > 0' };
 
     if (moneyToNumber(s.balanceDecimal) < amount) {
-      return { ok: false, reason: 'Недостаточно средств' };
+      return { ok: false, reason: 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ' };
     }
 
     const existing = s.metals.find((m) => m.metalId === metalId);
@@ -830,10 +490,10 @@ onCompletedMonths: (completedMonths) => {
       direction: 'expense',
       amount,
       category: 'metal_buy',
-      description: `Металл: ${def.name}`,
+      description: `РњРµС‚Р°Р»Р»: ${def.name}`,
       relatedEntityId: metalId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     if (existing) {
       set({
@@ -855,9 +515,9 @@ onCompletedMonths: (completedMonths) => {
   sellMetal: (metalId, quantity) => {
     const s = get();
     const existing = s.metals.find((m) => m.metalId === metalId);
-    if (!existing) return { ok: false, reason: 'Металла нет в портфеле' };
+    if (!existing) return { ok: false, reason: 'РњРµС‚Р°Р»Р»Р° РЅРµС‚ РІ РїРѕСЂС‚С„РµР»Рµ' };
     if (quantity <= 0 || quantity > existing.quantity) {
-      return { ok: false, reason: 'Некорректное количество' };
+      return { ok: false, reason: 'РќРµРєРѕСЂСЂРµРєС‚РЅРѕРµ РєРѕР»РёС‡РµСЃС‚РІРѕ' };
     }
 
     const def = getMetalDef(metalId);
@@ -869,10 +529,10 @@ onCompletedMonths: (completedMonths) => {
       direction: 'income',
       amount: proceeds,
       category: 'metal_sell',
-      description: `Продажа металла: ${def?.name ?? metalId}`,
+      description: `РџСЂРѕРґР°Р¶Р° РјРµС‚Р°Р»Р»Р°: ${def?.name ?? metalId}`,
       relatedEntityId: metalId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     const remaining = existing.quantity - quantity;
     set({
@@ -897,8 +557,8 @@ onCompletedMonths: (completedMonths) => {
       monthly += Math.max(0, monthlyGross - monthlyExpenses);
     }
 
-    // [iii] Зарплата от работы — игрок без бизнесов тоже должен иметь доход
-    // для расчёта кредитного лимита. Уровень профессии даёт multiplier.
+    // [iii] Р—Р°СЂРїР»Р°С‚Р° РѕС‚ СЂР°Р±РѕС‚С‹ вЂ” РёРіСЂРѕРє Р±РµР· Р±РёР·РЅРµСЃРѕРІ С‚РѕР¶Рµ РґРѕР»Р¶РµРЅ РёРјРµС‚СЊ РґРѕС…РѕРґ
+    // РґР»СЏ СЂР°СЃС‡С‘С‚Р° РєСЂРµРґРёС‚РЅРѕРіРѕ Р»РёРјРёС‚Р°. РЈСЂРѕРІРµРЅСЊ РїСЂРѕС„РµСЃСЃРёРё РґР°С‘С‚ multiplier.
     const careerId = s.currentCareerId;
     if (careerId) {
       const career = CAREERS_BY_ID[careerId];
@@ -923,11 +583,11 @@ onCompletedMonths: (completedMonths) => {
     const s = get();
     const activeLoan = s.loans.find((l) => l.status === 'active');
 
-    // [§10.3] Залог: банк сам даёт скидку на ставку, если netWorth > 3 × amount.
+    // [В§10.3] Р—Р°Р»РѕРі: Р±Р°РЅРє СЃР°Рј РґР°С‘С‚ СЃРєРёРґРєСѓ РЅР° СЃС‚Р°РІРєСѓ, РµСЃР»Рё netWorth > 3 Г— amount.
     const netWorth = Number(get().getPlayerCapital());
     const hasCollateral = netWorth > 3 * amount;
 
-    // [iii] Баланс идёт в лимит отдельным слагаемым (balance × collateralBalanceMultiplier).
+    // [iii] Р‘Р°Р»Р°РЅСЃ РёРґС‘С‚ РІ Р»РёРјРёС‚ РѕС‚РґРµР»СЊРЅС‹Рј СЃР»Р°РіР°РµРјС‹Рј (balance Г— collateralBalanceMultiplier).
     const balance = Number(s.balanceDecimal);
 
     const result = createLoan({
@@ -946,19 +606,19 @@ onCompletedMonths: (completedMonths) => {
       return { ok: false, reason: result.reason };
     }
 
-    // Зачислить деньги на баланс
+    // Р—Р°С‡РёСЃР»РёС‚СЊ РґРµРЅСЊРіРё РЅР° Р±Р°Р»Р°РЅСЃ
     const tx = get().recordTransaction({
       direction: 'income',
       amount: result.loan.originalPrincipal,
       category: 'loan_disbursement',
-      description: `Получен кредит`,
+      description: `РџРѕР»СѓС‡РµРЅ РєСЂРµРґРёС‚`,
       relatedEntityId: result.loan.id,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка зачисления' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР° Р·Р°С‡РёСЃР»РµРЅРёСЏ' };
 
     set({ loans: [...s.loans, result.loan] });
-    toast.success(`Кредит одобрен: ${formatMoney(result.loan.originalPrincipal)}`, {
-      description: `Платёж: ${formatMoney(result.loan.monthlyPayment)} / мес`,
+    toast.success(`РљСЂРµРґРёС‚ РѕРґРѕР±СЂРµРЅ: ${formatMoney(result.loan.originalPrincipal)}`, {
+      description: `РџР»Р°С‚С‘Р¶: ${formatMoney(result.loan.monthlyPayment)} / РјРµСЃ`,
     });
     return { ok: true };
   },
@@ -966,7 +626,7 @@ onCompletedMonths: (completedMonths) => {
   repayLoanEarly: () => {
     const s = get();
     const activeLoan = s.loans.find((l) => l.status === 'active');
-    if (!activeLoan) return { ok: false, reason: 'Нет активного кредита' };
+    if (!activeLoan) return { ok: false, reason: 'РќРµС‚ Р°РєС‚РёРІРЅРѕРіРѕ РєСЂРµРґРёС‚Р°' };
 
     const result = repayLoanEarlyEngine(
       activeLoan,
@@ -975,18 +635,18 @@ onCompletedMonths: (completedMonths) => {
     );
 
     if (!result.completed) {
-      return { ok: false, reason: 'Недостаточно средств для полного погашения' };
+      return { ok: false, reason: 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ РґР»СЏ РїРѕР»РЅРѕРіРѕ РїРѕРіР°С€РµРЅРёСЏ' };
     }
 
-    // Списать деньги
+    // РЎРїРёСЃР°С‚СЊ РґРµРЅСЊРіРё
     const tx = get().recordTransaction({
       direction: 'expense',
       amount: result.paid,
       category: 'loan_principal',
-      description: `Досрочное погашение`,
+      description: `Р”РѕСЃСЂРѕС‡РЅРѕРµ РїРѕРіР°С€РµРЅРёРµ`,
       relatedEntityId: activeLoan.id,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     set({
       loans: s.loans.map((l) =>
@@ -995,7 +655,7 @@ onCompletedMonths: (completedMonths) => {
       creditScore: result.creditScore,
     });
 
-    toast.success('Кредит погашен досрочно');
+    toast.success('РљСЂРµРґРёС‚ РїРѕРіР°С€РµРЅ РґРѕСЃСЂРѕС‡РЅРѕ');
     return { ok: true };
   },
     getPlayerCapital: () => {
@@ -1044,7 +704,7 @@ onCompletedMonths: (completedMonths) => {
       String(Number(m.currentPrice) * m.quantity),
     );
 
-    // Склад пока учитывается в fundValues (в Блоке 15 вынесем отдельно)
+    // РЎРєР»Р°Рґ РїРѕРєР° СѓС‡РёС‚С‹РІР°РµС‚СЃСЏ РІ fundValues (РІ Р‘Р»РѕРєРµ 15 РІС‹РЅРµСЃРµРј РѕС‚РґРµР»СЊРЅРѕ)
     const inventoryValue: string[] = [];
     for (const wh of s.warehouses ?? []) {
       for (const item of Object.values(wh.items ?? {})) {
@@ -1054,7 +714,7 @@ onCompletedMonths: (completedMonths) => {
       }
     }
 
-    // Накопительный счёт и вклады = часть капитала (свободно/заморожено).
+    // РќР°РєРѕРїРёС‚РµР»СЊРЅС‹Р№ СЃС‡С‘С‚ Рё РІРєР»Р°РґС‹ = С‡Р°СЃС‚СЊ РєР°РїРёС‚Р°Р»Р° (СЃРІРѕР±РѕРґРЅРѕ/Р·Р°РјРѕСЂРѕР¶РµРЅРѕ).
     const depositsValue =
       Number(s.savingsBalance ?? 0) +
       (s.fixedDeposits ?? []).reduce((sum, d) => sum + Number(d.amount), 0);
@@ -1090,7 +750,7 @@ onCompletedMonths: (completedMonths) => {
     const s = get();
     const monthIndex = s.totalGameMonths;
 
-    // ── Недвижимость ─────────────────────────────────────────────
+    // в”Ђв”Ђ РќРµРґРІРёР¶РёРјРѕСЃС‚СЊ в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const realEstateValues: string[] = s.ownedProperty
       .map((id) => {
         const def = REAL_ESTATE.find((r) => r.id === id);
@@ -1098,7 +758,7 @@ onCompletedMonths: (completedMonths) => {
       })
       .filter((v): v is string => v !== null);
 
-    // ── Транспорт ────────────────────────────────────────────────
+    // в”Ђв”Ђ РўСЂР°РЅСЃРїРѕСЂС‚ в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const transportValues: string[] = s.ownedTransport
       .map((id) => {
         const def = TRANSPORT.find((t) => t.id === id);
@@ -1106,7 +766,7 @@ onCompletedMonths: (completedMonths) => {
       })
       .filter((v): v is string => v !== null);
 
-    // ── Акции ────────────────────────────────────────────────────
+    // в”Ђв”Ђ РђРєС†РёРё в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const stockPositions = (s.marketPositions ?? []).map((pos) => {
       const company = s.marketCompanies.find((c) => c.id === pos.companyId);
       return {
@@ -1115,7 +775,7 @@ onCompletedMonths: (completedMonths) => {
       };
     });
 
-    // ── Бизнесы ───────────────────────────────────────────────
+    // в”Ђв”Ђ Р‘РёР·РЅРµСЃС‹ в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const businessValues: string[] = [];
     for (const runtime of s.businesses ?? []) {
       const cash = Number(runtime.cashBalance ?? 0);
@@ -1132,27 +792,27 @@ onCompletedMonths: (completedMonths) => {
       );
     }
 
-    // ── Фонды (#11) ───────────────────────────────────────────
+    // в”Ђв”Ђ Р¤РѕРЅРґС‹ (#11) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const fundValues: string[] = (s.funds ?? []).map(
       (p) => p.currentValue,
     );
 
-    // ── Облигации (#11) ───────────────────────────────────────
+    // в”Ђв”Ђ РћР±Р»РёРіР°С†РёРё (#11) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const bondValues: string[] = (s.bonds ?? []).map(
       (p) => p.currentValue,
     );
 
-    // ── Металлы (#11) ─────────────────────────────────────────
+    // в”Ђв”Ђ РњРµС‚Р°Р»Р»С‹ (#11) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const metalValues: string[] = (s.metals ?? []).map((p) =>
       String(Number(p.currentPrice) * p.quantity),
     );
 
-    // ── Обязательства по кредитам (#11) ───────────────────────
+    // в”Ђв”Ђ РћР±СЏР·Р°С‚РµР»СЊСЃС‚РІР° РїРѕ РєСЂРµРґРёС‚Р°Рј (#11) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const liabilities: string[] = (s.loans ?? [])
       .filter((l) => l.status === 'active')
       .map((l) => String(Number(l.balance) + Number(l.arrears ?? 0)));
 
-    // ── Расчёт ────────────────────────────────────────────────
+    // в”Ђв”Ђ Р Р°СЃС‡С‘С‚ в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const breakdown = calculateCapital({
       cash: s.balanceDecimal,
       businessValues,
@@ -1181,19 +841,19 @@ onCompletedMonths: (completedMonths) => {
       },
     };
 
-    // Удаляем снимок за этот же месяц (если был) и добавляем новый
+    // РЈРґР°Р»СЏРµРј СЃРЅРёРјРѕРє Р·Р° СЌС‚РѕС‚ Р¶Рµ РјРµСЃСЏС† (РµСЃР»Рё Р±С‹Р») Рё РґРѕР±Р°РІР»СЏРµРј РЅРѕРІС‹Р№
     const filtered = s.capitalSnapshots.filter((p) => p.monthIndex !== monthIndex);
     const trimmed = [...filtered, snapshot].slice(-120);
 
     set({ capitalSnapshots: trimmed });
   },
-    // ========== БЛОК 4: Бизнесы ==========
+    // ========== Р‘Р›РћРљ 4: Р‘РёР·РЅРµСЃС‹ ==========
   openBusiness: (defId, premisesMode, operatingCapital) => {
     const s = get();
     const def = BUSINESSES.find((b) => b.id === defId);
-    if (!def) return { ok: false, reason: 'Бизнес не найден' };
+    if (!def) return { ok: false, reason: 'Р‘РёР·РЅРµСЃ РЅРµ РЅР°Р№РґРµРЅ' };
 
-    // ── Расчёт стоимости открытия ────────────────────────────
+    // в”Ђв”Ђ Р Р°СЃС‡С‘С‚ СЃС‚РѕРёРјРѕСЃС‚Рё РѕС‚РєСЂС‹С‚РёСЏ в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const equipment = def.startingEquipment ?? def.fixedCosts * 2;
     const premises = premisesMode === 'owned'
       ? (def.premisesPrice ?? def.fixedCosts * 24)
@@ -1208,13 +868,13 @@ onCompletedMonths: (completedMonths) => {
     };
     const procDiscount = getOfficeBonuses(s).purchaseDiscount;
 
-    // ── Разовое оборудование по каналу 1 (1.00 × P_market) ──────────────
+    // в”Ђв”Ђ Р Р°Р·РѕРІРѕРµ РѕР±РѕСЂСѓРґРѕРІР°РЅРёРµ РїРѕ РєР°РЅР°Р»Сѓ 1 (1.00 Г— P_market) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     let requiredEquipmentCost = 0;
     for (const [resId, qty] of Object.entries(def.requiredEquipment ?? {})) {
       requiredEquipmentCost += getNpcUnitPrice(resId, priceCtx, procDiscount) * qty;
     }
 
-    // ── Стартовые ресурсы: keyResources × 1 месяц по 1.00 × P_market ──
+    // в”Ђв”Ђ РЎС‚Р°СЂС‚РѕРІС‹Рµ СЂРµСЃСѓСЂСЃС‹: keyResources Г— 1 РјРµСЃСЏС† РїРѕ 1.00 Г— P_market в”Ђв”Ђ
     let initialResourcesCost = 0;
     const initialInventory: Record<string, { quantity: number; averageUnitCost: Money }> = {};
     for (const [resId, qty] of Object.entries(def.keyResources)) {
@@ -1223,7 +883,7 @@ onCompletedMonths: (completedMonths) => {
       initialInventory[resId] = { quantity: qty, averageUnitCost: String(unitCost) };
     }
 
-    // ── CAPEX-пакет строительства (GDD §7.3) ──
+    // в”Ђв”Ђ CAPEX-РїР°РєРµС‚ СЃС‚СЂРѕРёС‚РµР»СЊСЃС‚РІР° (GDD В§7.3) в”Ђв”Ђ
     const capexPlan = buildCapexPlan(
       getCapexPackage(def.id, premisesMode === 'owned'),
       s.warehouses,
@@ -1241,10 +901,10 @@ onCompletedMonths: (completedMonths) => {
       },
     );
 
-      // [§12.2] Скидка constructionDiscount уже применена в capex.ts:getCapexDiscount
-      // (аддитивно: Проектное бюро +10%, Строит. компания +15%, кап ≤25%).
-      // Устаревшая v1.0-логика constructionMult (применялась к equipment/premises
-      // только для construction_co) удалена — она давала двойную скидку.
+      // [В§12.2] РЎРєРёРґРєР° constructionDiscount СѓР¶Рµ РїСЂРёРјРµРЅРµРЅР° РІ capex.ts:getCapexDiscount
+      // (Р°РґРґРёС‚РёРІРЅРѕ: РџСЂРѕРµРєС‚РЅРѕРµ Р±СЋСЂРѕ +10%, РЎС‚СЂРѕРёС‚. РєРѕРјРїР°РЅРёСЏ +15%, РєР°Рї в‰¤25%).
+      // РЈСЃС‚Р°СЂРµРІС€Р°СЏ v1.0-Р»РѕРіРёРєР° constructionMult (РїСЂРёРјРµРЅСЏР»Р°СЃСЊ Рє equipment/premises
+      // С‚РѕР»СЊРєРѕ РґР»СЏ construction_co) СѓРґР°Р»РµРЅР° вЂ” РѕРЅР° РґР°РІР°Р»Р° РґРІРѕР№РЅСѓСЋ СЃРєРёРґРєСѓ.
       const total =
         Math.round(
           equipment + premises + firstMonthRent + firstMonthUtilities +
@@ -1253,20 +913,20 @@ onCompletedMonths: (completedMonths) => {
     if (moneyToNumber(s.balanceDecimal) < total) {
       return {
         ok: false,
-        reason: `Нужно ${Math.ceil(total)} ₽, есть ${Math.floor(moneyToNumber(s.balanceDecimal))} ₽`,
+        reason: `РќСѓР¶РЅРѕ ${Math.ceil(total)} в‚Ѕ, РµСЃС‚СЊ ${Math.floor(moneyToNumber(s.balanceDecimal))} в‚Ѕ`,
       };
     }
 
-    // ── Списать деньги ───────────────────────────────────────
+    // в”Ђв”Ђ РЎРїРёСЃР°С‚СЊ РґРµРЅСЊРіРё в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const tx = get().recordTransaction({
       direction: 'expense',
       amount: total,
       category: 'business_open',
-      description: `Открытие: ${def.name}`,
+      description: `РћС‚РєСЂС‹С‚РёРµ: ${def.name}`,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Не удалось списать деньги' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РќРµ СѓРґР°Р»РѕСЃСЊ СЃРїРёСЃР°С‚СЊ РґРµРЅСЊРіРё' };
 
-    // ── Создать BusinessRuntime ──────────────────────────────
+    // в”Ђв”Ђ РЎРѕР·РґР°С‚СЊ BusinessRuntime в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const runtime = businessDefToRuntime(def, { premisesMode });
     runtime.cashBalance = String(operatingCapital);
     runtime.inventory = initialInventory;
@@ -1276,10 +936,10 @@ onCompletedMonths: (completedMonths) => {
       warehouses: consumeCapexFromWarehouses(s.warehouses, capexPlan),
     });
 
-    toast.success(`Открыт бизнес: «${def.name}»`, {
+    toast.success(`РћС‚РєСЂС‹С‚ Р±РёР·РЅРµСЃ: В«${def.name}В»`, {
       description: capexPlan.warehouseUnits > 0
-        ? `CAPEX: со склада ${capexPlan.warehouseUnits} ед. + рынок ${formatMoney(String(capexPlan.marketTotal))}`
-        : `CAPEX-пакет: ${formatMoney(String(capexPlan.marketTotal))}`,
+        ? `CAPEX: СЃРѕ СЃРєР»Р°РґР° ${capexPlan.warehouseUnits} РµРґ. + СЂС‹РЅРѕРє ${formatMoney(String(capexPlan.marketTotal))}`
+        : `CAPEX-РїР°РєРµС‚: ${formatMoney(String(capexPlan.marketTotal))}`,
     });
     return { ok: true };
   },
@@ -1287,68 +947,68 @@ onCompletedMonths: (completedMonths) => {
   upgradeBusinessRuntime: (instanceId) => {
     const s = get();
     const idx = s.businesses.findIndex((b) => b.id === instanceId);
-    if (idx < 0) return { ok: false, reason: 'Бизнес не найден' };
+    if (idx < 0) return { ok: false, reason: 'Р‘РёР·РЅРµСЃ РЅРµ РЅР°Р№РґРµРЅ' };
 
     const runtime = s.businesses[idx];
     const def = findDefForRuntime(runtime, BUSINESSES);
-    if (!def) return { ok: false, reason: 'Данные бизнеса не найдены' };
+    if (!def) return { ok: false, reason: 'Р”Р°РЅРЅС‹Рµ Р±РёР·РЅРµСЃР° РЅРµ РЅР°Р№РґРµРЅС‹' };
 
     const nextLevel = runtime.level + 1;
     const equipment = def.startingEquipment ?? def.fixedCosts * 2;
 
-      // [§12.2] Скидка constructionDiscount — на денежно-монтажную часть CAPEX.
-      // Улучшение (equipment × ratio × level) — это стоимость оборудования,
-      // не строительный CAPEX. Скидка не применяется (устаревший v1.0 constructionMult удалён).
+      // [В§12.2] РЎРєРёРґРєР° constructionDiscount вЂ” РЅР° РґРµРЅРµР¶РЅРѕ-РјРѕРЅС‚Р°Р¶РЅСѓСЋ С‡Р°СЃС‚СЊ CAPEX.
+      // РЈР»СѓС‡С€РµРЅРёРµ (equipment Г— ratio Г— level) вЂ” СЌС‚Рѕ СЃС‚РѕРёРјРѕСЃС‚СЊ РѕР±РѕСЂСѓРґРѕРІР°РЅРёСЏ,
+      // РЅРµ СЃС‚СЂРѕРёС‚РµР»СЊРЅС‹Р№ CAPEX. РЎРєРёРґРєР° РЅРµ РїСЂРёРјРµРЅСЏРµС‚СЃСЏ (СѓСЃС‚Р°СЂРµРІС€РёР№ v1.0 constructionMult СѓРґР°Р»С‘РЅ).
       const cost = Math.round(
         equipment * BALANCE.upgradeCostRatio * runtime.level,
       );
 
     if (moneyToNumber(s.balanceDecimal) < cost) {
-      return { ok: false, reason: `Нужно ${cost} ₽` };
+      return { ok: false, reason: `РќСѓР¶РЅРѕ ${cost} в‚Ѕ` };
     }
 
     const tx = get().recordTransaction({
       direction: 'expense',
       amount: cost,
       category: 'business_upgrade',
-      description: `Улучшение: ${runtime.name} → ур.${nextLevel}`,
+      description: `РЈР»СѓС‡С€РµРЅРёРµ: ${runtime.name} в†’ СѓСЂ.${nextLevel}`,
       relatedEntityId: instanceId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Не удалось списать деньги' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РќРµ СѓРґР°Р»РѕСЃСЊ СЃРїРёСЃР°С‚СЊ РґРµРЅСЊРіРё' };
 
     set({
       businesses: s.businesses.map((b) =>
         b.id === instanceId ? { ...b, level: nextLevel } : b,
       ),
     });
-    toast.success(`«${runtime.name}» улучшен до ур.${nextLevel}`);
+    toast.success(`В«${runtime.name}В» СѓР»СѓС‡С€РµРЅ РґРѕ СѓСЂ.${nextLevel}`);
     return { ok: true };
   },
 
   withdrawFromBusiness: (instanceId, amount) => {
     const s = get();
     const idx = s.businesses.findIndex((b) => b.id === instanceId);
-    if (idx < 0) return { ok: false, reason: 'Бизнес не найден' };
+    if (idx < 0) return { ok: false, reason: 'Р‘РёР·РЅРµСЃ РЅРµ РЅР°Р№РґРµРЅ' };
 
     const runtime = s.businesses[idx];
     const amountMoney = String(Math.max(0, Math.floor(amount)));
-    if (Number(amountMoney) <= 0) return { ok: false, reason: 'Некорректная сумма' };
+    if (Number(amountMoney) <= 0) return { ok: false, reason: 'РќРµРєРѕСЂСЂРµРєС‚РЅР°СЏ СЃСѓРјРјР°' };
     if (Number(runtime.cashBalance) < Number(amountMoney)) {
-      return { ok: false, reason: 'У бизнеса недостаточно средств' };
+      return { ok: false, reason: 'РЈ Р±РёР·РЅРµСЃР° РЅРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ' };
     }
 
-    // Списать с бизнеса
+    // РЎРїРёСЃР°С‚СЊ СЃ Р±РёР·РЅРµСЃР°
     const nextCash = String(Number(runtime.cashBalance) - Number(amountMoney));
 
-    // Зачислить на player balance
+    // Р—Р°С‡РёСЃР»РёС‚СЊ РЅР° player balance
     const tx = get().recordTransaction({
       direction: 'income',
       amount: amountMoney,
       category: 'business_withdraw',
-      description: `Перевод из: ${runtime.name}`,
+      description: `РџРµСЂРµРІРѕРґ РёР·: ${runtime.name}`,
       relatedEntityId: instanceId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка перевода' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР° РїРµСЂРµРІРѕРґР°' };
 
     set({
       businesses: s.businesses.map((b) =>
@@ -1360,25 +1020,25 @@ onCompletedMonths: (completedMonths) => {
     addToBusinessCash: (instanceId, amount) => {
     const s = get();
     const idx = s.businesses.findIndex((b) => b.id === instanceId);
-    if (idx < 0) return { ok: false, reason: 'Бизнес не найден' };
+    if (idx < 0) return { ok: false, reason: 'Р‘РёР·РЅРµСЃ РЅРµ РЅР°Р№РґРµРЅ' };
 
     const runtime = s.businesses[idx];
     const amountMoney = String(Math.max(0, Math.floor(amount)));
     if (Number(amountMoney) <= 0) {
-      return { ok: false, reason: 'Некорректная сумма' };
+      return { ok: false, reason: 'РќРµРєРѕСЂСЂРµРєС‚РЅР°СЏ СЃСѓРјРјР°' };
     }
     if (moneyToNumber(s.balanceDecimal) < Number(amountMoney)) {
-      return { ok: false, reason: 'Недостаточно средств на кошельке' };
+      return { ok: false, reason: 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ РЅР° РєРѕС€РµР»СЊРєРµ' };
     }
 
     const tx = get().recordTransaction({
       direction: 'expense',
       amount: amountMoney,
       category: 'business_deposit',
-      description: `Пополнение кассы: ${runtime.name}`,
+      description: `РџРѕРїРѕР»РЅРµРЅРёРµ РєР°СЃСЃС‹: ${runtime.name}`,
       relatedEntityId: instanceId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка перевода' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР° РїРµСЂРµРІРѕРґР°' };
 
     set({
       businesses: s.businesses.map((b) =>
@@ -1398,31 +1058,31 @@ onCompletedMonths: (completedMonths) => {
   hireEmployee: (businessId, role) => {
     const s = get();
     const business = s.businesses.find((b) => b.id === businessId);
-    if (!business) return { ok: false, reason: 'Бизнес не найден' };
+    if (!business) return { ok: false, reason: 'Р‘РёР·РЅРµСЃ РЅРµ РЅР°Р№РґРµРЅ' };
 
     const def = EMPLOYEE_ROLES_BY_ID[role];
-    if (!def) return { ok: false, reason: 'Неизвестная роль' };
+    if (!def) return { ok: false, reason: 'РќРµРёР·РІРµСЃС‚РЅР°СЏ СЂРѕР»СЊ' };
 
     const businessDef = BUSINESSES.find((b) => b.id === business.defId);
     const workerStaff = businessDef?.workerStaff ?? {};
 
-    // ── Проверка лимитов ─────────────────────────
+    // в”Ђв”Ђ РџСЂРѕРІРµСЂРєР° Р»РёРјРёС‚РѕРІ в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const isMgmt = isManagementRole(role);
     if (!isMgmt) {
       const maxCount = workerStaff[role] ?? 0;
       if (maxCount === 0) {
-        return { ok: false, reason: 'Эта роль недоступна для этого бизнеса' };
+        return { ok: false, reason: 'Р­С‚Р° СЂРѕР»СЊ РЅРµРґРѕСЃС‚СѓРїРЅР° РґР»СЏ СЌС‚РѕРіРѕ Р±РёР·РЅРµСЃР°' };
       }
       const currentCount = s.employees.filter(
         (e) => e.businessId === businessId && e.role === role,
       ).length;
       if (currentCount >= maxCount) {
-        return { ok: false, reason: 'Лимит по этой роли достигнут' };
+        return { ok: false, reason: 'Р›РёРјРёС‚ РїРѕ СЌС‚РѕР№ СЂРѕР»Рё РґРѕСЃС‚РёРіРЅСѓС‚' };
       }
     }
 
-    // ── Зарплата ─────────────────────────────────
-    // Рабочие: доля каталожного ФОТ (GDD §9.1). Управленцы: вилка + сверх ФОТ.
+    // в”Ђв”Ђ Р—Р°СЂРїР»Р°С‚Р° в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+    // Р Р°Р±РѕС‡РёРµ: РґРѕР»СЏ РєР°С‚Р°Р»РѕР¶РЅРѕРіРѕ Р¤РћРў (GDD В§9.1). РЈРїСЂР°РІР»РµРЅС†С‹: РІРёР»РєР° + СЃРІРµСЂС… Р¤РћРў.
     const workerSalaries = computeWorkerSalaries(businessDef?.payroll ?? 0, workerStaff);
     const salary = !isMgmt && workerSalaries[role]
       ? workerSalaries[role]
@@ -1460,10 +1120,10 @@ onCompletedMonths: (completedMonths) => {
 
     let nextEmployees = result.employees;
 
-    // ── HR: автозаполнение всех вакансий ─────────
+    // в”Ђв”Ђ HR: Р°РІС‚РѕР·Р°РїРѕР»РЅРµРЅРёРµ РІСЃРµС… РІР°РєР°РЅСЃРёР№ в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     if (role === 'hr') {
-      // GDD §9.2: штатный HR закрывает рабочие вакансии.
-      // Управляющий и бухгалтер — осознанный найм игроком сверх базового ФОТ.
+      // GDD В§9.2: С€С‚Р°С‚РЅС‹Р№ HR Р·Р°РєСЂС‹РІР°РµС‚ СЂР°Р±РѕС‡РёРµ РІР°РєР°РЅСЃРёРё.
+      // РЈРїСЂР°РІР»СЏСЋС‰РёР№ Рё Р±СѓС…РіР°Р»С‚РµСЂ вЂ” РѕСЃРѕР·РЅР°РЅРЅС‹Р№ РЅР°Р№Рј РёРіСЂРѕРєРѕРј СЃРІРµСЂС… Р±Р°Р·РѕРІРѕРіРѕ Р¤РћРў.
       const toHire: Array<{ role: EmployeeRole; count: number }> =
         Object.entries(workerStaff).map(([r, c]) => ({
           role: r as EmployeeRole,
@@ -1509,12 +1169,12 @@ onCompletedMonths: (completedMonths) => {
 
     const hiredCount = nextEmployees.length - s.employees.length;
     if (role === 'hr' && hiredCount > 1) {
-      toast.success(`Нанят HR: ${def.name}`, {
-        description: `HR подобрал ещё ${hiredCount - 1} сотрудников`,
+      toast.success(`РќР°РЅСЏС‚ HR: ${def.name}`, {
+        description: `HR РїРѕРґРѕР±СЂР°Р» РµС‰С‘ ${hiredCount - 1} СЃРѕС‚СЂСѓРґРЅРёРєРѕРІ`,
       });
     } else {
-      toast.success(`Нанят: ${def.name}`, {
-        description: `${salary.toLocaleString('ru-RU')} ₽ / мес, ${months} мес`,
+      toast.success(`РќР°РЅСЏС‚: ${def.name}`, {
+        description: `${salary.toLocaleString('ru-RU')} в‚Ѕ / РјРµСЃ, ${months} РјРµСЃ`,
       });
     }
     return { ok: true };
@@ -1524,7 +1184,7 @@ onCompletedMonths: (completedMonths) => {
     const s = get();
     set({ employees: dismissEmployeeEngine(s.employees, employeeId) });
   },
-    // ========== СКЛАДЫ ==========
+    // ========== РЎРљР›РђР”Р« ==========
   renameWarehouse: (warehouseId, name) => {
     set((st) => ({
       warehouses: st.warehouses.map((w) =>
@@ -1536,20 +1196,20 @@ onCompletedMonths: (completedMonths) => {
   sellResourceFromWarehouse: (warehouseId, resourceId, quantity) => {
     const s = get();
     const wh = s.warehouses.find((w) => w.id === warehouseId);
-    if (!wh) return { ok: false, reason: 'Склад не найден' };
+    if (!wh) return { ok: false, reason: 'РЎРєР»Р°Рґ РЅРµ РЅР°Р№РґРµРЅ' };
     if (!Number.isFinite(quantity) || quantity <= 0) {
-      return { ok: false, reason: 'Некорректное количество' };
+      return { ok: false, reason: 'РќРµРєРѕСЂСЂРµРєС‚РЅРѕРµ РєРѕР»РёС‡РµСЃС‚РІРѕ' };
     }
 
     const item = wh.items[resourceId];
     if (!item || item.quantity < quantity) {
-      return { ok: false, reason: 'Недостаточно товара на складе' };
+      return { ok: false, reason: 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ С‚РѕРІР°СЂР° РЅР° СЃРєР»Р°РґРµ' };
     }
 
     const res = RESOURCES_BY_ID[resourceId];
-    if (!res) return { ok: false, reason: 'Ресурс не найден' };
+    if (!res) return { ok: false, reason: 'Р РµСЃСѓСЂСЃ РЅРµ РЅР°Р№РґРµРЅ' };
 
-    // ── Канал 3 (B2B 0.90×) в пределах спроса + канал 5 (слив 0.45×) сверх ──
+    // в”Ђв”Ђ РљР°РЅР°Р» 3 (B2B 0.90Г—) РІ РїСЂРµРґРµР»Р°С… СЃРїСЂРѕСЃР° + РєР°РЅР°Р» 5 (СЃР»РёРІ 0.45Г—) СЃРІРµСЂС… в”Ђв”Ђ
     const priceCtx: PriceContext = {
       marketIndex: s.marketIndex ?? 1,
       activeEvents: s.activeEvents ?? [],
@@ -1568,12 +1228,12 @@ onCompletedMonths: (completedMonths) => {
       direction: 'income',
       amount: total,
       category: 'warehouse_sale',
-      description: `Продажа: ${b2bQty} ${res.unit} ${res.name} по B2B${
-        dumpQty > 0 ? ` + ${dumpQty} слив сверх спроса` : ''
+      description: `РџСЂРѕРґР°Р¶Р°: ${b2bQty} ${res.unit} ${res.name} РїРѕ B2B${
+        dumpQty > 0 ? ` + ${dumpQty} СЃР»РёРІ СЃРІРµСЂС… СЃРїСЂРѕСЃР°` : ''
       }`,
       relatedEntityId: warehouseId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Не удалось провести транзакцию' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРѕРІРµСЃС‚Рё С‚СЂР°РЅР·Р°РєС†РёСЋ' };
 
     set((st) => ({
       warehouses: st.warehouses.map((w) => {
@@ -1599,9 +1259,9 @@ onCompletedMonths: (completedMonths) => {
   hireWarehouseEmployee: (warehouseId, role) => {
     const s = get();
     const wh = s.warehouses.find((w) => w.id === warehouseId);
-    if (!wh) return { ok: false, reason: 'Склад не найден' };
+    if (!wh) return { ok: false, reason: 'РЎРєР»Р°Рґ РЅРµ РЅР°Р№РґРµРЅ' };
 
-    // Лимиты по размеру склада. Водитель — 1 на грузовик (GDD §5.3).
+    // Р›РёРјРёС‚С‹ РїРѕ СЂР°Р·РјРµСЂСѓ СЃРєР»Р°РґР°. Р’РѕРґРёС‚РµР»СЊ вЂ” 1 РЅР° РіСЂСѓР·РѕРІРёРє (GDD В§5.3).
     const limits = {
       small:  { storekeeper: 1, loader: 1, manager: 1, hr: 1, accountant: 1, driver: 1 },
       medium: { storekeeper: 2, loader: 2, manager: 1, hr: 1, accountant: 1, driver: 1 },
@@ -1611,7 +1271,7 @@ onCompletedMonths: (completedMonths) => {
 
     const current = wh.employees.filter((e) => e.role === role).length;
     if (current >= limits[role]) {
-      return { ok: false, reason: 'Лимит по этой роли на складе достигнут' };
+      return { ok: false, reason: 'Р›РёРјРёС‚ РїРѕ СЌС‚РѕР№ СЂРѕР»Рё РЅР° СЃРєР»Р°РґРµ РґРѕСЃС‚РёРіРЅСѓС‚' };
     }
 
     const salaries: Record<WarehouseRole, [number, number]> = {
@@ -1626,12 +1286,12 @@ onCompletedMonths: (completedMonths) => {
     const salary = Math.round(minSal + Math.random() * (maxSal - minSal));
 
     const names: Record<WarehouseRole, string> = {
-      manager: 'Управляющий складом',
-      hr: 'HR-специалист',
-      accountant: 'Бухгалтер',
-      storekeeper: 'Кладовщик',
-      loader: 'Грузчик',
-      driver: 'Водитель',
+      manager: 'РЈРїСЂР°РІР»СЏСЋС‰РёР№ СЃРєР»Р°РґРѕРј',
+      hr: 'HR-СЃРїРµС†РёР°Р»РёСЃС‚',
+      accountant: 'Р‘СѓС…РіР°Р»С‚РµСЂ',
+      storekeeper: 'РљР»Р°РґРѕРІС‰РёРє',
+      loader: 'Р“СЂСѓР·С‡РёРє',
+      driver: 'Р’РѕРґРёС‚РµР»СЊ',
     };
 
     const emp: WarehouseEmployee = {
@@ -1648,8 +1308,8 @@ onCompletedMonths: (completedMonths) => {
         w.id === warehouseId ? { ...w, employees: [...w.employees, emp] } : w,
       ),
     }));
-    toast.success(`Нанят: ${emp.name}`, {
-      description: `${salary.toLocaleString('ru-RU')} ₽ / мес`,
+    toast.success(`РќР°РЅСЏС‚: ${emp.name}`, {
+      description: `${salary.toLocaleString('ru-RU')} в‚Ѕ / РјРµСЃ`,
     });
     return { ok: true };
   },
@@ -1667,32 +1327,32 @@ onCompletedMonths: (completedMonths) => {
   buyWarehouseTruck: (warehouseId) => {
     const s = get();
     const wh = s.warehouses.find((w) => w.id === warehouseId);
-    if (!wh) return { ok: false, reason: 'Склад не найден' };
-    if (wh.hasTrucks) return { ok: false, reason: 'Грузовик уже куплен' };
+    if (!wh) return { ok: false, reason: 'РЎРєР»Р°Рґ РЅРµ РЅР°Р№РґРµРЅ' };
+    if (wh.hasTrucks) return { ok: false, reason: 'Р“СЂСѓР·РѕРІРёРє СѓР¶Рµ РєСѓРїР»РµРЅ' };
 
     const prices = { small: 500_000, medium: 1_500_000, large: 3_000_000, huge: 5_000_000 };
     const price = prices[wh.size];
 
     if (moneyToNumber(s.balanceDecimal) < price) {
-      return { ok: false, reason: `Нужно ${price.toLocaleString('ru-RU')} ₽` };
+      return { ok: false, reason: `РќСѓР¶РЅРѕ ${price.toLocaleString('ru-RU')} в‚Ѕ` };
     }
 
     const tx = get().recordTransaction({
       direction: 'expense',
       amount: price,
       category: 'warehouse_truck',
-      description: `Грузовик для склада: ${wh.customName}`,
+      description: `Р“СЂСѓР·РѕРІРёРє РґР»СЏ СЃРєР»Р°РґР°: ${wh.customName}`,
       relatedEntityId: warehouseId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     set((st) => ({
       warehouses: st.warehouses.map((w) =>
         w.id === warehouseId ? { ...w, hasTrucks: true } : w,
       ),
     }));
-    toast.success('Грузовик куплен', {
-      description: 'Наймите водителя — без него парк не работает',
+    toast.success('Р“СЂСѓР·РѕРІРёРє РєСѓРїР»РµРЅ', {
+      description: 'РќР°Р№РјРёС‚Рµ РІРѕРґРёС‚РµР»СЏ вЂ” Р±РµР· РЅРµРіРѕ РїР°СЂРє РЅРµ СЂР°Р±РѕС‚Р°РµС‚',
     });
     return { ok: true };
   },
@@ -1700,8 +1360,8 @@ onCompletedMonths: (completedMonths) => {
   payFleetInvoice: (warehouseId) => {
     const s = get();
     const wh = s.warehouses.find((w) => w.id === warehouseId);
-    if (!wh) return { ok: false, reason: 'Склад не найден' };
-    if (!wh.fleetInvoice) return { ok: false, reason: 'Нет неоплаченного счёта' };
+    if (!wh) return { ok: false, reason: 'РЎРєР»Р°Рґ РЅРµ РЅР°Р№РґРµРЅ' };
+    if (!wh.fleetInvoice) return { ok: false, reason: 'РќРµС‚ РЅРµРѕРїР»Р°С‡РµРЅРЅРѕРіРѕ СЃС‡С‘С‚Р°' };
 
     const settled = settleFleetInvoice(wh, wh.fleetInvoice);
     const cost = Math.round(settled.purchaseCost);
@@ -1711,10 +1371,10 @@ onCompletedMonths: (completedMonths) => {
         direction: 'expense',
         amount: cost,
         category: 'fleet_upkeep',
-        description: `Обслуживание парка «${wh.customName}»: топливо, запчасти, смазка`,
+        description: `РћР±СЃР»СѓР¶РёРІР°РЅРёРµ РїР°СЂРєР° В«${wh.customName}В»: С‚РѕРїР»РёРІРѕ, Р·Р°РїС‡Р°СЃС‚Рё, СЃРјР°Р·РєР°`,
         relatedEntityId: warehouseId,
       });
-      if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Недостаточно средств' };
+      if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ' };
     }
 
     set((st) => ({
@@ -1723,32 +1383,32 @@ onCompletedMonths: (completedMonths) => {
       ),
     }));
 
-    toast.success('Счёт за парк оплачен', {
+    toast.success('РЎС‡С‘С‚ Р·Р° РїР°СЂРє РѕРїР»Р°С‡РµРЅ', {
       description: cost > 0
-        ? `Докуплено расходников на ${formatMoney(String(cost))}`
-        : 'Все расходники взяты со склада',
+        ? `Р”РѕРєСѓРїР»РµРЅРѕ СЂР°СЃС…РѕРґРЅРёРєРѕРІ РЅР° ${formatMoney(String(cost))}`
+        : 'Р’СЃРµ СЂР°СЃС…РѕРґРЅРёРєРё РІР·СЏС‚С‹ СЃРѕ СЃРєР»Р°РґР°',
     });
     return { ok: true };
   },
     checkoutCart: (items, mode, target) => {
-    if (items.length === 0) return { ok: false, reason: 'Корзина пуста' };
+    if (items.length === 0) return { ok: false, reason: 'РљРѕСЂР·РёРЅР° РїСѓСЃС‚Р°' };
     const s = get();
 
-    // ── 1. Найти склад (для опта обязателен) ──────
+    // в”Ђв”Ђ 1. РќР°Р№С‚Рё СЃРєР»Р°Рґ (РґР»СЏ РѕРїС‚Р° РѕР±СЏР·Р°С‚РµР»РµРЅ) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     let wh: WarehouseRuntime | null = null;
     let whIdx = -1;
     if (target.type === 'warehouse') {
       whIdx = (s.warehouses ?? []).findIndex((w) => w.id === target.warehouseId);
-      if (whIdx < 0) return { ok: false, reason: 'Склад не найден' };
+      if (whIdx < 0) return { ok: false, reason: 'РЎРєР»Р°Рґ РЅРµ РЅР°Р№РґРµРЅ' };
       wh = s.warehouses[whIdx];
     }
 
-    // ── 2. Валидация режима ──────────────────────
+    // в”Ђв”Ђ 2. Р’Р°Р»РёРґР°С†РёСЏ СЂРµР¶РёРјР° в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     if (mode === 'wholesale' && !wh) {
-      return { ok: false, reason: 'Опт доступен только при покупке на склад' };
+      return { ok: false, reason: 'РћРїС‚ РґРѕСЃС‚СѓРїРµРЅ С‚РѕР»СЊРєРѕ РїСЂРё РїРѕРєСѓРїРєРµ РЅР° СЃРєР»Р°Рґ' };
     }
 
-    // ── 3. Канал 1: 1.00 × P_market × (1 − скидка), кап 20% ──
+    // в”Ђв”Ђ 3. РљР°РЅР°Р» 1: 1.00 Г— P_market Г— (1 в€’ СЃРєРёРґРєР°), РєР°Рї 20% в”Ђв”Ђ
     const officeBonuses = getOfficeBonuses(s);
     const currentMonthForEvents = Math.floor(s.totalGameMonths);
     const priceCtx: PriceContext = {
@@ -1758,26 +1418,26 @@ onCompletedMonths: (completedMonths) => {
     };
     const hasOwnTransport = isFleetOperational(wh);
 
-    // ── 4. Стоимость товаров + наёмная доставка (+12%, мин. 2 500 ₽) ──
+    // в”Ђв”Ђ 4. РЎС‚РѕРёРјРѕСЃС‚СЊ С‚РѕРІР°СЂРѕРІ + РЅР°С‘РјРЅР°СЏ РґРѕСЃС‚Р°РІРєР° (+12%, РјРёРЅ. 2 500 в‚Ѕ) в”Ђв”Ђ
     let goodsCost = 0;
     let totalQty = 0;
     for (const item of items) {
       if (item.quantity <= 0) continue;
       const res = RESOURCES_BY_ID[item.resourceId];
-      if (!res) return { ok: false, reason: `Ресурс ${item.resourceId} не найден` };
+      if (!res) return { ok: false, reason: `Р РµСЃСѓСЂСЃ ${item.resourceId} РЅРµ РЅР°Р№РґРµРЅ` };
       goodsCost += getNpcUnitPrice(item.resourceId, priceCtx, officeBonuses.purchaseDiscount) * item.quantity;
       totalQty += item.quantity;
     }
     const deliveryFee = getExternalDeliveryFee(goodsCost, hasOwnTransport);
     const totalCost = goodsCost + deliveryFee;
-    // Доставка размазывается по себестоимости партии.
+    // Р”РѕСЃС‚Р°РІРєР° СЂР°Р·РјР°Р·С‹РІР°РµС‚СЃСЏ РїРѕ СЃРµР±РµСЃС‚РѕРёРјРѕСЃС‚Рё РїР°СЂС‚РёРё.
     const landedMult = goodsCost > 0 ? totalCost / goodsCost : 1;
-    if (totalQty <= 0) return { ok: false, reason: 'Некорректное количество' };
+    if (totalQty <= 0) return { ok: false, reason: 'РќРµРєРѕСЂСЂРµРєС‚РЅРѕРµ РєРѕР»РёС‡РµСЃС‚РІРѕ' };
     if (moneyToNumber(s.balanceDecimal) < totalCost) {
-      return { ok: false, reason: 'Недостаточно денег' };
+      return { ok: false, reason: 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ РґРµРЅРµРі' };
     }
 
-    // ── 5. Проверка места ──────────────────────────
+    // в”Ђв”Ђ 5. РџСЂРѕРІРµСЂРєР° РјРµСЃС‚Р° в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     if (wh) {
       const usedInWh = Object.values(wh.items).reduce((sum, i) => sum + i.quantity, 0);
       const reservedInWh = Object.values(wh.reserved ?? {}).reduce((sum, v) => sum + v, 0);
@@ -1786,40 +1446,40 @@ onCompletedMonths: (completedMonths) => {
         .reduce((sum, d) => sum + d.quantity, 0);
       const free = wh.capacity - usedInWh - reservedInWh - inTransitToWh;
       if (totalQty > free) {
-        return { ok: false, reason: `Не хватает места на складе (свободно ${free})` };
+        return { ok: false, reason: `РќРµ С…РІР°С‚Р°РµС‚ РјРµСЃС‚Р° РЅР° СЃРєР»Р°РґРµ (СЃРІРѕР±РѕРґРЅРѕ ${free})` };
       }
     }
 
     if (target.type === 'business') {
-      // Инвентарь бизнеса: ограничение 1 000 000 (виртуальное)
+      // РРЅРІРµРЅС‚Р°СЂСЊ Р±РёР·РЅРµСЃР°: РѕРіСЂР°РЅРёС‡РµРЅРёРµ 1 000 000 (РІРёСЂС‚СѓР°Р»СЊРЅРѕРµ)
       const biz = s.businesses.find((b) => b.id === target.businessId);
-      if (!biz) return { ok: false, reason: 'Бизнес не найден' };
+      if (!biz) return { ok: false, reason: 'Р‘РёР·РЅРµСЃ РЅРµ РЅР°Р№РґРµРЅ' };
       const usedInBiz = Object.values(biz.inventory ?? {}).reduce((sum, i) => sum + i.quantity, 0);
       const inTransitToBiz = s.pendingDeliveries
         .filter((d) => d.businessId === target.businessId)
         .reduce((sum, d) => sum + d.quantity, 0);
       const free = 1_000_000 - usedInBiz - inTransitToBiz;
       if (totalQty > free) {
-        return { ok: false, reason: `Не хватает места в бизнесе (свободно ${free})` };
+        return { ok: false, reason: `РќРµ С…РІР°С‚Р°РµС‚ РјРµСЃС‚Р° РІ Р±РёР·РЅРµСЃРµ (СЃРІРѕР±РѕРґРЅРѕ ${free})` };
       }
     }
 
-    // ── 6. Списать деньги ──────────────────────────
+    // в”Ђв”Ђ 6. РЎРїРёСЃР°С‚СЊ РґРµРЅСЊРіРё в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
     const tx = get().recordTransaction({
       direction: 'expense',
       amount: Math.round(totalCost),
       category: 'business_purchase',
-      description: `Закупка (${mode === 'wholesale' ? 'опт' : 'розница'}): ${items.length} поз.`,
+      description: `Р—Р°РєСѓРїРєР° (${mode === 'wholesale' ? 'РѕРїС‚' : 'СЂРѕР·РЅРёС†Р°'}): ${items.length} РїРѕР·.`,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
-    // ── 7. Доставка: мгновенно (опт + грузовик) или через месяц ──
+    // в”Ђв”Ђ 7. Р”РѕСЃС‚Р°РІРєР°: РјРіРЅРѕРІРµРЅРЅРѕ (РѕРїС‚ + РіСЂСѓР·РѕРІРёРє) РёР»Рё С‡РµСЂРµР· РјРµСЃСЏС† в”Ђв”Ђ
     const currentMonth = Math.floor(s.totalGameMonths);
     const isInstant = mode === 'wholesale' && isFleetOperational(wh);
     const arrivalAtMonth = isInstant ? currentMonth : currentMonth + 1;
 
     if (isInstant && wh) {
-      // Кладём сразу в склад
+      // РљР»Р°РґС‘Рј СЃСЂР°Р·Сѓ РІ СЃРєР»Р°Рґ
       const newItems = { ...wh.items };
       for (const item of items) {
         const res = RESOURCES_BY_ID[item.resourceId];
@@ -1850,11 +1510,11 @@ onCompletedMonths: (completedMonths) => {
             : w,
         ),
       }));
-      toast.success(`Заказ доставлен мгновенно (свой парк)`, {
-        description: `${items.length} позиций на складе «${wh.customName}»`,
+      toast.success(`Р—Р°РєР°Р· РґРѕСЃС‚Р°РІР»РµРЅ РјРіРЅРѕРІРµРЅРЅРѕ (СЃРІРѕР№ РїР°СЂРє)`, {
+        description: `${items.length} РїРѕР·РёС†РёР№ РЅР° СЃРєР»Р°РґРµ В«${wh.customName}В»`,
       });
     } else {
-      // Доставка через месяц
+      // Р”РѕСЃС‚Р°РІРєР° С‡РµСЂРµР· РјРµСЃСЏС†
       const newDeliveries: PendingDelivery[] = items.map((item) => {
         const cost = getNpcUnitPrice(item.resourceId, priceCtx, officeBonuses.purchaseDiscount) * item.quantity * landedMult;        return {
           id: `del_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -1868,35 +1528,35 @@ onCompletedMonths: (completedMonths) => {
         };
       });
       set((st) => ({ pendingDeliveries: [...st.pendingDeliveries, ...newDeliveries] }));
-      toast.success('Заказ оформлен', {
-        description: `Прибудет через 1 месяц`,
+      toast.success('Р—Р°РєР°Р· РѕС„РѕСЂРјР»РµРЅ', {
+        description: `РџСЂРёР±СѓРґРµС‚ С‡РµСЂРµР· 1 РјРµСЃСЏС†`,
       });
     }
 
     return { ok: true, total: String(Math.round(totalCost)) };
   },
-  // ========== ПРОИЗВОДСТВА И ОФИСНЫЕ КОМПАНИИ ==========
+  // ========== РџР РћРР—Р’РћР”РЎРўР’Рђ Р РћР¤РРЎРќР«Р• РљРћРњРџРђРќРР ==========
   openProduction: (premisesId, productionId) => {
     const s = get();
     const def = PRODUCTIONS_BY_ID[productionId];
-    if (!def) return { ok: false, reason: 'Производство не найдено' };
+    if (!def) return { ok: false, reason: 'РџСЂРѕРёР·РІРѕРґСЃС‚РІРѕ РЅРµ РЅР°Р№РґРµРЅРѕ' };
 
-    // Проверка: помещение куплено и это промпомещение
+    // РџСЂРѕРІРµСЂРєР°: РїРѕРјРµС‰РµРЅРёРµ РєСѓРїР»РµРЅРѕ Рё СЌС‚Рѕ РїСЂРѕРјРїРѕРјРµС‰РµРЅРёРµ
     if (!s.ownedProperty.includes(premisesId)) {
-      return { ok: false, reason: 'Помещение не куплено' };
+      return { ok: false, reason: 'РџРѕРјРµС‰РµРЅРёРµ РЅРµ РєСѓРїР»РµРЅРѕ' };
     }
     const premises = REAL_ESTATE.find((r) => r.id === premisesId);
     if (!premises || premises.category !== 'industrial') {
-      return { ok: false, reason: 'Это не промышленное помещение' };
+      return { ok: false, reason: 'Р­С‚Рѕ РЅРµ РїСЂРѕРјС‹С€Р»РµРЅРЅРѕРµ РїРѕРјРµС‰РµРЅРёРµ' };
     }
 
-    // Проверка: помещение не занято другим производством
+    // РџСЂРѕРІРµСЂРєР°: РїРѕРјРµС‰РµРЅРёРµ РЅРµ Р·Р°РЅСЏС‚Рѕ РґСЂСѓРіРёРј РїСЂРѕРёР·РІРѕРґСЃС‚РІРѕРј
     const occupied = s.enterprises.find(
       (e) => e.premisesId === premisesId && e.status !== 'closed',
     );
-    if (occupied) return { ok: false, reason: 'Помещение уже занято' };
+    if (occupied) return { ok: false, reason: 'РџРѕРјРµС‰РµРЅРёРµ СѓР¶Рµ Р·Р°РЅСЏС‚Рѕ' };
 
-    // Расчёт стоимости по каналу 1 (1.00 × P_market)
+    // Р Р°СЃС‡С‘С‚ СЃС‚РѕРёРјРѕСЃС‚Рё РїРѕ РєР°РЅР°Р»Сѓ 1 (1.00 Г— P_market)
     const priceCtx: PriceContext = {
       marketIndex: s.marketIndex ?? 1,
       activeEvents: s.activeEvents ?? [],
@@ -1930,16 +1590,16 @@ onCompletedMonths: (completedMonths) => {
     const total = equipment + requiredEquipCost + initialCost + firstMonthRent + capexPlan.marketTotal;
 
     if (moneyToNumber(s.balanceDecimal) < total) {
-      return { ok: false, reason: `Нужно ${Math.ceil(total).toLocaleString('ru-RU')} ₽` };
+      return { ok: false, reason: `РќСѓР¶РЅРѕ ${Math.ceil(total).toLocaleString('ru-RU')} в‚Ѕ` };
     }
 
     const tx = get().recordTransaction({
       direction: 'expense',
       amount: Math.round(total),
       category: 'production_open',
-      description: `Открытие производства: ${def.name}`,
+      description: `РћС‚РєСЂС‹С‚РёРµ РїСЂРѕРёР·РІРѕРґСЃС‚РІР°: ${def.name}`,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     const runtime: EnterpriseRuntime = {
       id: `ent_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1967,7 +1627,7 @@ onCompletedMonths: (completedMonths) => {
       enterprises: [...st.enterprises, runtime],
       warehouses: consumeCapexFromWarehouses(st.warehouses, capexPlan),
     }));
-    toast.success(`Производство открыто: ${def.name}`, {
+    toast.success(`РџСЂРѕРёР·РІРѕРґСЃС‚РІРѕ РѕС‚РєСЂС‹С‚Рѕ: ${def.name}`, {
       description: premises.name,
     });
     return { ok: true };
@@ -1976,20 +1636,20 @@ onCompletedMonths: (completedMonths) => {
   openOfficeCompany: (officeId, companyId) => {
     const s = get();
     const def = OFFICE_COMPANIES_BY_ID[companyId];
-    if (!def) return { ok: false, reason: 'Офисная компания не найдена' };
+    if (!def) return { ok: false, reason: 'РћС„РёСЃРЅР°СЏ РєРѕРјРїР°РЅРёСЏ РЅРµ РЅР°Р№РґРµРЅР°' };
 
     if (!s.ownedProperty.includes(officeId)) {
-      return { ok: false, reason: 'Офис не куплен' };
+      return { ok: false, reason: 'РћС„РёСЃ РЅРµ РєСѓРїР»РµРЅ' };
     }
     const office = REAL_ESTATE.find((r) => r.id === officeId);
     if (!office || office.category !== 'office') {
-      return { ok: false, reason: 'Это не офис' };
+      return { ok: false, reason: 'Р­С‚Рѕ РЅРµ РѕС„РёСЃ' };
     }
 
     const occupied = s.enterprises.find(
       (e) => e.premisesId === officeId && e.status !== 'closed',
     );
-    if (occupied) return { ok: false, reason: 'Офис уже занят' };
+    if (occupied) return { ok: false, reason: 'РћС„РёСЃ СѓР¶Рµ Р·Р°РЅСЏС‚' };
 
     const priceCtx: PriceContext = {
       marketIndex: s.marketIndex ?? 1,
@@ -2016,16 +1676,16 @@ onCompletedMonths: (completedMonths) => {
     const total = def.startingEquipment + requiredEquipCost + firstMonthRent + capexPlan.marketTotal;
 
     if (moneyToNumber(s.balanceDecimal) < total) {
-      return { ok: false, reason: `Нужно ${Math.ceil(total).toLocaleString('ru-RU')} ₽` };
+      return { ok: false, reason: `РќСѓР¶РЅРѕ ${Math.ceil(total).toLocaleString('ru-RU')} в‚Ѕ` };
     }
 
     const tx = get().recordTransaction({
       direction: 'expense',
       amount: Math.round(total),
       category: 'office_open',
-      description: `Открытие офисной компании: ${def.name}`,
+      description: `РћС‚РєСЂС‹С‚РёРµ РѕС„РёСЃРЅРѕР№ РєРѕРјРїР°РЅРёРё: ${def.name}`,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     const runtime: EnterpriseRuntime = {
       id: `ent_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -2052,7 +1712,7 @@ onCompletedMonths: (completedMonths) => {
       enterprises: [...st.enterprises, runtime],
       warehouses: consumeCapexFromWarehouses(st.warehouses, capexPlan),
     }));
-    toast.success(`Компания открыта: ${def.name}`, {
+    toast.success(`РљРѕРјРїР°РЅРёСЏ РѕС‚РєСЂС‹С‚Р°: ${def.name}`, {
       description: office.name,
     });
     return { ok: true };
@@ -2069,16 +1729,16 @@ onCompletedMonths: (completedMonths) => {
   closeEnterprise: (enterpriseId) => {
     const s = get();
     const ent = s.enterprises.find((e) => e.id === enterpriseId);
-    if (!ent) return { ok: false, reason: 'Не найдено' };
+    if (!ent) return { ok: false, reason: 'РќРµ РЅР°Р№РґРµРЅРѕ' };
 
-    // Возврат остатка с кассы
+    // Р’РѕР·РІСЂР°С‚ РѕСЃС‚Р°С‚РєР° СЃ РєР°СЃСЃС‹
     const cash = Number(ent.cashBalance);
     if (cash > 0) {
       get().recordTransaction({
         direction: 'income',
         amount: cash,
         category: 'enterprise_close',
-        description: `Закрытие: возврат остатка`,
+        description: `Р—Р°РєСЂС‹С‚РёРµ: РІРѕР·РІСЂР°С‚ РѕСЃС‚Р°С‚РєР°`,
       });
     }
 
@@ -2087,7 +1747,7 @@ onCompletedMonths: (completedMonths) => {
         e.id === enterpriseId ? { ...e, status: 'closed' } : e,
       ),
     }));
-    toast.info('Компания закрыта, помещение свободно');
+    toast.info('РљРѕРјРїР°РЅРёСЏ Р·Р°РєСЂС‹С‚Р°, РїРѕРјРµС‰РµРЅРёРµ СЃРІРѕР±РѕРґРЅРѕ');
     return { ok: true };
   },
 
@@ -2101,7 +1761,7 @@ onCompletedMonths: (completedMonths) => {
     const office = REAL_ESTATE.find((r) => r.id === officeId);
     if (!office || office.category !== 'office') return;
     set({ headOfficeId: officeId });
-    toast.success(`Головной офис: ${office.name}`);
+    toast.success(`Р“РѕР»РѕРІРЅРѕР№ РѕС„РёСЃ: ${office.name}`);
   },
 
   setProductionDistribution: (enterpriseId, resourceId, toWarehouse, toSell) => {
@@ -2122,10 +1782,10 @@ onCompletedMonths: (completedMonths) => {
   hireEnterpriseEmployee: (enterpriseId, role) => {
     const s = get();
     const ent = s.enterprises.find((e) => e.id === enterpriseId);
-    if (!ent) return { ok: false, reason: 'Предприятие не найдено' };
+    if (!ent) return { ok: false, reason: 'РџСЂРµРґРїСЂРёСЏС‚РёРµ РЅРµ РЅР°Р№РґРµРЅРѕ' };
 
     const def = EMPLOYEE_ROLES_BY_ID[role];
-    if (!def) return { ok: false, reason: 'Неизвестная роль' };
+    if (!def) return { ok: false, reason: 'РќРµРёР·РІРµСЃС‚РЅР°СЏ СЂРѕР»СЊ' };
 
     const entDef = ent.type === 'production'
       ? PRODUCTIONS_BY_ID[ent.defId]
@@ -2136,13 +1796,13 @@ onCompletedMonths: (completedMonths) => {
     if (!isMgmt) {
       const maxCount = workerStaff[role] ?? 0;
       if (maxCount === 0) {
-        return { ok: false, reason: 'Эта роль недоступна для этого предприятия' };
+        return { ok: false, reason: 'Р­С‚Р° СЂРѕР»СЊ РЅРµРґРѕСЃС‚СѓРїРЅР° РґР»СЏ СЌС‚РѕРіРѕ РїСЂРµРґРїСЂРёСЏС‚РёСЏ' };
       }
       const currentCount = s.employees.filter(
         (e) => e.businessId === enterpriseId && e.role === role,
       ).length;
       if (currentCount >= maxCount) {
-        return { ok: false, reason: 'Лимит по этой роли достигнут' };
+        return { ok: false, reason: 'Р›РёРјРёС‚ РїРѕ СЌС‚РѕР№ СЂРѕР»Рё РґРѕСЃС‚РёРіРЅСѓС‚' };
       }
     }
 
@@ -2228,12 +1888,12 @@ onCompletedMonths: (completedMonths) => {
 
     const hiredCount = nextEmployees.length - s.employees.length;
     if (role === 'hr' && hiredCount > 1) {
-      toast.success(`Нанят HR: ${def.name}`, {
-        description: `HR подобрал ещё ${hiredCount - 1} сотрудников`,
+      toast.success(`РќР°РЅСЏС‚ HR: ${def.name}`, {
+        description: `HR РїРѕРґРѕР±СЂР°Р» РµС‰С‘ ${hiredCount - 1} СЃРѕС‚СЂСѓРґРЅРёРєРѕРІ`,
       });
     } else {
-      toast.success(`Нанят: ${def.name}`, {
-        description: `${salary.toLocaleString('ru-RU')} ₽ / мес`,
+      toast.success(`РќР°РЅСЏС‚: ${def.name}`, {
+        description: `${salary.toLocaleString('ru-RU')} в‚Ѕ / РјРµСЃ`,
       });
     }
     return { ok: true };
@@ -2246,24 +1906,24 @@ onCompletedMonths: (completedMonths) => {
     resolveWarehouseEvent: (warehouseId) => {
     const s = get();
     const wh = s.warehouses.find((w) => w.id === warehouseId);
-    if (!wh) return { ok: false, reason: 'Склад не найден' };
+    if (!wh) return { ok: false, reason: 'РЎРєР»Р°Рґ РЅРµ РЅР°Р№РґРµРЅ' };
     if (!wh.activeEvent || wh.activeEvent.resolved) {
-      return { ok: false, reason: 'Нет активного события' };
+      return { ok: false, reason: 'РќРµС‚ Р°РєС‚РёРІРЅРѕРіРѕ СЃРѕР±С‹С‚РёСЏ' };
     }
 
     const cost = wh.activeEvent.cost;
     if (moneyToNumber(s.balanceDecimal) < cost) {
-      return { ok: false, reason: `Нужно ${cost.toLocaleString('ru-RU')} ₽` };
+      return { ok: false, reason: `РќСѓР¶РЅРѕ ${cost.toLocaleString('ru-RU')} в‚Ѕ` };
     }
 
     const tx = get().recordTransaction({
       direction: 'expense',
       amount: cost,
       category: 'warehouse_repair',
-      description: `Устранение события на складе «${wh.customName}»`,
+      description: `РЈСЃС‚СЂР°РЅРµРЅРёРµ СЃРѕР±С‹С‚РёСЏ РЅР° СЃРєР»Р°РґРµ В«${wh.customName}В»`,
       relatedEntityId: warehouseId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     set((st) => ({
       warehouses: st.warehouses.map((w) =>
@@ -2272,22 +1932,22 @@ onCompletedMonths: (completedMonths) => {
           : w,
       ),
     }));
-    toast.success('Событие устранено, склад снова работает');
+    toast.success('РЎРѕР±С‹С‚РёРµ СѓСЃС‚СЂР°РЅРµРЅРѕ, СЃРєР»Р°Рґ СЃРЅРѕРІР° СЂР°Р±РѕС‚Р°РµС‚');
     return { ok: true };
   },
     linkWarehouseToEnterprise: (enterpriseId, warehouseId) => {
     const s = get();
     const ent = s.enterprises.find((e) => e.id === enterpriseId);
-    if (!ent) return { ok: false, reason: 'Предприятие не найдено' };
+    if (!ent) return { ok: false, reason: 'РџСЂРµРґРїСЂРёСЏС‚РёРµ РЅРµ РЅР°Р№РґРµРЅРѕ' };
     const wh = s.warehouses.find((w) => w.id === warehouseId);
-    if (!wh) return { ok: false, reason: 'Склад не найден' };
+    if (!wh) return { ok: false, reason: 'РЎРєР»Р°Рґ РЅРµ РЅР°Р№РґРµРЅ' };
 
     set((st) => ({
       enterprises: st.enterprises.map((e) =>
         e.id === enterpriseId ? { ...e, linkedWarehouseId: warehouseId } : e,
       ),
     }));
-    toast.success(`Привязано к складу «${wh.customName}»`);
+    toast.success(`РџСЂРёРІСЏР·Р°РЅРѕ Рє СЃРєР»Р°РґСѓ В«${wh.customName}В»`);
     return { ok: true };
   },
 
@@ -2301,16 +1961,16 @@ onCompletedMonths: (completedMonths) => {
     linkWarehouseToBusiness: (businessId, warehouseId) => {
     const s = get();
     const business = s.businesses.find((b) => b.id === businessId);
-    if (!business) return { ok: false, reason: 'Бизнес не найден' };
+    if (!business) return { ok: false, reason: 'Р‘РёР·РЅРµСЃ РЅРµ РЅР°Р№РґРµРЅ' };
     const wh = s.warehouses.find((w) => w.id === warehouseId);
-    if (!wh) return { ok: false, reason: 'Склад не найден' };
+    if (!wh) return { ok: false, reason: 'РЎРєР»Р°Рґ РЅРµ РЅР°Р№РґРµРЅ' };
 
     set((st) => ({
       businesses: st.businesses.map((b) =>
         b.id === businessId ? { ...b, linkedWarehouseId: warehouseId } : b,
       ),
     }));
-    toast.success(`«${business.name}» привязан к складу «${wh.customName}»`);
+    toast.success(`В«${business.name}В» РїСЂРёРІСЏР·Р°РЅ Рє СЃРєР»Р°РґСѓ В«${wh.customName}В»`);
     return { ok: true };
   },
 
@@ -2334,7 +1994,7 @@ onCompletedMonths: (completedMonths) => {
     }));
   },
 
-  // ========== АРЕНДА НЕДВИЖИМОСТИ ==========
+  // ========== РђР Р•РќР”Рђ РќР•Р”Р’РР–РРњРћРЎРўР ==========
   togglePropertyMode: (propertyId) => {
     set((st) => {
       const current = st.propertyMode[propertyId] ?? 'personal';
@@ -2352,8 +2012,8 @@ onCompletedMonths: (completedMonths) => {
     if (!property) return;
 
     const names = [
-      'Алексей Смирнов', 'Мария Иванова', 'Дмитрий Козлов', 'Анна Петрова',
-      'Сергей Волков', 'Елена Соколова', 'Павел Морозов', 'Ольга Лебедева',
+      'РђР»РµРєСЃРµР№ РЎРјРёСЂРЅРѕРІ', 'РњР°СЂРёСЏ РРІР°РЅРѕРІР°', 'Р”РјРёС‚СЂРёР№ РљРѕР·Р»РѕРІ', 'РђРЅРЅР° РџРµС‚СЂРѕРІР°',
+      'РЎРµСЂРіРµР№ Р’РѕР»РєРѕРІ', 'Р•Р»РµРЅР° РЎРѕРєРѕР»РѕРІР°', 'РџР°РІРµР» РњРѕСЂРѕР·РѕРІ', 'РћР»СЊРіР° Р›РµР±РµРґРµРІР°',
     ];
     const durations = [6, 9, 12, 16, 18, 24, 36];
 
@@ -2375,7 +2035,7 @@ onCompletedMonths: (completedMonths) => {
   acceptTenant: (propertyId, offerId) => {
     const s = get();
     const offer = s.activeRentalOffers[propertyId]?.find((o) => o.id === offerId);
-    if (!offer) return { ok: false, reason: 'Предложение не найдено' };
+    if (!offer) return { ok: false, reason: 'РџСЂРµРґР»РѕР¶РµРЅРёРµ РЅРµ РЅР°Р№РґРµРЅРѕ' };
 
     set((st) => {
       const newRented = { ...st.rentedProperties };
@@ -2394,8 +2054,8 @@ onCompletedMonths: (completedMonths) => {
         propertyMode: { ...st.propertyMode, [propertyId]: 'rent' },
       };
     });
-    toast.success(`Арендатор найден: ${offer.name}`, {
-      description: `${offer.rentPrice.toLocaleString('ru-RU')} ₽/мес · ${offer.duration} мес`,
+    toast.success(`РђСЂРµРЅРґР°С‚РѕСЂ РЅР°Р№РґРµРЅ: ${offer.name}`, {
+      description: `${offer.rentPrice.toLocaleString('ru-RU')} в‚Ѕ/РјРµСЃ В· ${offer.duration} РјРµСЃ`,
     });
     return { ok: true };
   },
@@ -2403,16 +2063,16 @@ onCompletedMonths: (completedMonths) => {
   evictTenant: (propertyId) => {
     const s = get();
     const rental = s.rentedProperties[propertyId];
-    if (!rental) return { ok: false, reason: 'Нет арендатора' };
+    if (!rental) return { ok: false, reason: 'РќРµС‚ Р°СЂРµРЅРґР°С‚РѕСЂР°' };
 
     const penalty = rental.rentPrice;
     const tx = get().recordTransaction({
       direction: 'expense',
       amount: penalty,
       category: 'rental_penalty',
-      description: `Штраф за выселение арендатора ${rental.tenantName}`,
+      description: `РЁС‚СЂР°С„ Р·Р° РІС‹СЃРµР»РµРЅРёРµ Р°СЂРµРЅРґР°С‚РѕСЂР° ${rental.tenantName}`,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     set((st) => {
       const newRented = { ...st.rentedProperties };
@@ -2422,7 +2082,7 @@ onCompletedMonths: (completedMonths) => {
         propertyMode: { ...st.propertyMode, [propertyId]: 'personal' },
       };
     });
-    toast.info('Арендатор выселен (штраф ' + penalty.toLocaleString('ru-RU') + ' ₽)');
+    toast.info('РђСЂРµРЅРґР°С‚РѕСЂ РІС‹СЃРµР»РµРЅ (С€С‚СЂР°С„ ' + penalty.toLocaleString('ru-RU') + ' в‚Ѕ)');
     return { ok: true };
   },
     acceptContract: (contractId) => {
@@ -2435,16 +2095,16 @@ onCompletedMonths: (completedMonths) => {
     set({
       contracts: s.contracts.map((c) => (c.id === contractId ? next : c)),
     });
-    toast.success(`Контракт принят: ${contract.title}`);
+    toast.success(`РљРѕРЅС‚СЂР°РєС‚ РїСЂРёРЅСЏС‚: ${contract.title}`);
   },
 
   deliverContract: (contractId, quantity, warehouseId) => {
     const s = get();
     const idx = s.contracts.findIndex((c) => c.id === contractId);
-    if (idx < 0) return { ok: false, reason: 'Контракт не найден' };
+    if (idx < 0) return { ok: false, reason: 'РљРѕРЅС‚СЂР°РєС‚ РЅРµ РЅР°Р№РґРµРЅ' };
 
     const whIdx = s.warehouses.findIndex((w) => w.id === warehouseId);
-    if (whIdx < 0) return { ok: false, reason: 'Склад не найден' };
+    if (whIdx < 0) return { ok: false, reason: 'РЎРєР»Р°Рґ РЅРµ РЅР°Р№РґРµРЅ' };
 
     const contract = s.contracts[idx];
     const wh = s.warehouses[whIdx];
@@ -2462,7 +2122,7 @@ onCompletedMonths: (completedMonths) => {
       return { ok: false, reason: result.reason };
     }
 
-    // Обновить выбранный склад и контракт
+    // РћР±РЅРѕРІРёС‚СЊ РІС‹Р±СЂР°РЅРЅС‹Р№ СЃРєР»Р°Рґ Рё РєРѕРЅС‚СЂР°РєС‚
     set((st) => ({
       warehouses: st.warehouses.map((w) =>
         w.id === warehouseId ? { ...w, items: result.warehouse.items } : w,
@@ -2472,7 +2132,7 @@ onCompletedMonths: (completedMonths) => {
       ),
     }));
 
-      // Награда при завершении
+      // РќР°РіСЂР°РґР° РїСЂРё Р·Р°РІРµСЂС€РµРЅРёРё
       if (result.completed) {
         const officeBonuses = getOfficeBonuses(get());
         const boostedReward = Math.round(
@@ -2483,13 +2143,13 @@ onCompletedMonths: (completedMonths) => {
           direction: 'income',
           amount: boostedReward,
           category: 'contract_reward',
-          description: `Контракт: ${contract.title}${officeBonuses.contractBonus > 0 ? ` (+${Math.round(officeBonuses.contractBonus * 100)}%)` : ''}`,
+          description: `РљРѕРЅС‚СЂР°РєС‚: ${contract.title}${officeBonuses.contractBonus > 0 ? ` (+${Math.round(officeBonuses.contractBonus * 100)}%)` : ''}`,
           relatedEntityId: contractId,
         });
 
-        // [§11.2] Спасательный контракт выполнен → HealthIndex компании
-        // восстанавливается до RESCUE_HI_TARGET (1.05). Акции отскакивают
-        // на +50–100% при следующем tickMarketPrices (prevHI → newHI).
+        // [В§11.2] РЎРїР°СЃР°С‚РµР»СЊРЅС‹Р№ РєРѕРЅС‚СЂР°РєС‚ РІС‹РїРѕР»РЅРµРЅ в†’ HealthIndex РєРѕРјРїР°РЅРёРё
+        // РІРѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµС‚СЃСЏ РґРѕ RESCUE_HI_TARGET (1.05). РђРєС†РёРё РѕС‚СЃРєР°РєРёРІР°СЋС‚
+        // РЅР° +50вЂ“100% РїСЂРё СЃР»РµРґСѓСЋС‰РµРј tickMarketPrices (prevHI в†’ newHI).
         if (contract.kind === 'rescue' && contract.rescuedCompanyId) {
           const targetCompanyId = contract.rescuedCompanyId;
           set((st) => ({
@@ -2510,8 +2170,8 @@ onCompletedMonths: (completedMonths) => {
             {
             id: `news_contract_${Date.now()}`,
             monthIndex: Math.floor(st.totalGameMonths),
-            title: '✅ Контракт выполнен',
-            body: `${contract.title} · +${result.contract.reward} ₽`,
+            title: 'вњ… РљРѕРЅС‚СЂР°РєС‚ РІС‹РїРѕР»РЅРµРЅ',
+            body: `${contract.title} В· +${result.contract.reward} в‚Ѕ`,
             companyId: contract.clientCompanyId,
             category: 'contract',
           },
@@ -2553,7 +2213,7 @@ onCompletedMonths: (completedMonths) => {
     for (const d of arrived) {
       const actualUnitCost = d.quantity > 0 ? Number(d.cost) / d.quantity : 0;
 
-      // ── 1. Склад ─────────────────────────────────────
+      // в”Ђв”Ђ 1. РЎРєР»Р°Рґ в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
       if (d.warehouseId) {
         const whIdx = warehouses.findIndex((w) => w.id === d.warehouseId);
         if (whIdx < 0) {
@@ -2562,7 +2222,7 @@ onCompletedMonths: (completedMonths) => {
         }
         const wh = warehouses[whIdx];
 
-        // C.2.2: склад заблокирован событием → не принимаем
+        // C.2.2: СЃРєР»Р°Рґ Р·Р°Р±Р»РѕРєРёСЂРѕРІР°РЅ СЃРѕР±С‹С‚РёРµРј в†’ РЅРµ РїСЂРёРЅРёРјР°РµРј
         if (wh.activeEvent && !wh.activeEvent.resolved) {
           remainingDeliveries.push(d);
           continue;
@@ -2596,7 +2256,7 @@ onCompletedMonths: (completedMonths) => {
         continue;
       }
 
-      // ── 2. Бизнес (розница напрямую) ──────────────────
+      // в”Ђв”Ђ 2. Р‘РёР·РЅРµСЃ (СЂРѕР·РЅРёС†Р° РЅР°РїСЂСЏРјСѓСЋ) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
       if (d.businessId) {
         const bizIdx = businesses.findIndex((b) => b.id === d.businessId);
         if (bizIdx < 0) {
@@ -2623,8 +2283,8 @@ onCompletedMonths: (completedMonths) => {
         continue;
       }
 
-      // ── 3. Безадресная доставка (старое сохранение) — потеряна ──
-      toast.error(`Доставка потеряна: ${d.quantity} × ${d.resourceId}`);
+      // в”Ђв”Ђ 3. Р‘РµР·Р°РґСЂРµСЃРЅР°СЏ РґРѕСЃС‚Р°РІРєР° (СЃС‚Р°СЂРѕРµ СЃРѕС…СЂР°РЅРµРЅРёРµ) вЂ” РїРѕС‚РµСЂСЏРЅР° в”Ђв”Ђ
+      toast.error(`Р”РѕСЃС‚Р°РІРєР° РїРѕС‚РµСЂСЏРЅР°: ${d.quantity} Г— ${d.resourceId}`);
     }
 
     set({
@@ -2633,7 +2293,7 @@ onCompletedMonths: (completedMonths) => {
       pendingDeliveries: remainingDeliveries,
     });
 
-    toast.success(`Прибыли доставки: ${arrived.length}`);
+    toast.success(`РџСЂРёР±С‹Р»Рё РґРѕСЃС‚Р°РІРєРё: ${arrived.length}`);
   },
   saveGame: () => {
     saveToStorage(browserStorage, get().getSavePayload());
@@ -2642,14 +2302,14 @@ onCompletedMonths: (completedMonths) => {
   loadGame: (saveData: any) => {
     if (!saveData || typeof saveData !== 'object') return;
 
-    // Миграция старого сейва: если был legacy-warehouse, переносим его в warehouses.
+    // РњРёРіСЂР°С†РёСЏ СЃС‚Р°СЂРѕРіРѕ СЃРµР№РІР°: РµСЃР»Рё Р±С‹Р» legacy-warehouse, РїРµСЂРµРЅРѕСЃРёРј РµРіРѕ РІ warehouses.
     const legacyWh = saveData.warehouse as Warehouse | undefined;
     const migratedWarehouses: WarehouseRuntime[] = saveData.warehouses ?? [];
 
     if (legacyWh && legacyWh.items && Object.keys(legacyWh.items).length > 0 && migratedWarehouses.length === 0) {
       migratedWarehouses.push({
         id: 'wh_legacy',
-        customName: 'Старый склад',
+        customName: 'РЎС‚Р°СЂС‹Р№ СЃРєР»Р°Рґ',
         size: 'small',
         capacity: legacyWh.capacity ?? 10_000,
         items: { ...legacyWh.items },
@@ -2674,7 +2334,7 @@ onCompletedMonths: (completedMonths) => {
       monthlyNpcSold: saveData.monthlyNpcSold ?? {},
       marketIndex: saveData.marketIndex ?? 1,
     });
-    // Миграция: удалённые бизнесы — вернуть деньги.
+    // РњРёРіСЂР°С†РёСЏ: СѓРґР°Р»С‘РЅРЅС‹Рµ Р±РёР·РЅРµСЃС‹ вЂ” РІРµСЂРЅСѓС‚СЊ РґРµРЅСЊРіРё.
     const REMOVED_BUSINESS_IDS = [
       'fastfood', 'warehouse',
       'coffee_roastery', 'food_factory', 'energy_drinks_plant', 'snack_factory',
@@ -2703,15 +2363,15 @@ onCompletedMonths: (completedMonths) => {
           direction: 'income',
           amount: String(refund),
           category: 'business_refund',
-          description: 'Возврат при удалении бизнеса',
+          description: 'Р’РѕР·РІСЂР°С‚ РїСЂРё СѓРґР°Р»РµРЅРёРё Р±РёР·РЅРµСЃР°',
         });
       }
     }
-    // Синхронизировать clock с сохранённым totalGameMonths
+    // РЎРёРЅС…СЂРѕРЅРёР·РёСЂРѕРІР°С‚СЊ clock СЃ СЃРѕС…СЂР°РЅС‘РЅРЅС‹Рј totalGameMonths
     const { totalGameMonths } = get();
     if (typeof totalGameMonths === 'number') {
       useClockStore.getState().load({ monthIndex: totalGameMonths });
-      // Рыночный тик месячный: индекс == номеру месяца. Догоняющих тиков нет.
+      // Р С‹РЅРѕС‡РЅС‹Р№ С‚РёРє РјРµСЃСЏС‡РЅС‹Р№: РёРЅРґРµРєСЃ == РЅРѕРјРµСЂСѓ РјРµСЃСЏС†Р°. Р”РѕРіРѕРЅСЏСЋС‰РёС… С‚РёРєРѕРІ РЅРµС‚.
       set({
         lastMarketTickIndex: totalGameMonths,
         marketTickMinuteIndex: totalGameMonths,
@@ -2741,12 +2401,12 @@ onCompletedMonths: (completedMonths) => {
       direction: 'expense',
       amount: def.price,
       category: 'property',
-      description: `Покупка недвижимости: ${def.name}`,
+      description: `РџРѕРєСѓРїРєР° РЅРµРґРІРёР¶РёРјРѕСЃС‚Рё: ${def.name}`,
       relatedEntityId: id,
     });
     if (!result.ok) return;
 
-    // Если это склад — создаём WarehouseRuntime
+    // Р•СЃР»Рё СЌС‚Рѕ СЃРєР»Р°Рґ вЂ” СЃРѕР·РґР°С‘Рј WarehouseRuntime
     const newWarehouses = [...s.warehouses];
     if (def.category === 'warehouse') {
       const size: 'small' | 'medium' | 'large' | 'huge' =
@@ -2773,12 +2433,12 @@ onCompletedMonths: (completedMonths) => {
       warehouses: newWarehouses,
     }));
 
-    toast.success(`Приобретено: «${def.name}»`, {
+    toast.success(`РџСЂРёРѕР±СЂРµС‚РµРЅРѕ: В«${def.name}В»`, {
       description: def.category === 'warehouse'
-        ? 'Склад доступен в разделе Бизнесы → Склады'
-        : `+${def.bonusPercent}% к доходу бизнесов`,
+        ? 'РЎРєР»Р°Рґ РґРѕСЃС‚СѓРїРµРЅ РІ СЂР°Р·РґРµР»Рµ Р‘РёР·РЅРµСЃС‹ в†’ РЎРєР»Р°РґС‹'
+        : `+${def.bonusPercent}% Рє РґРѕС…РѕРґСѓ Р±РёР·РЅРµСЃРѕРІ`,
     });
-    get().pushNotification(`Приобретено имущество: «${def.name}»`);
+    get().pushNotification(`РџСЂРёРѕР±СЂРµС‚РµРЅРѕ РёРјСѓС‰РµСЃС‚РІРѕ: В«${def.name}В»`);
   },
   buyTransport: (id) => {
     const def = TRANSPORT.find((t) => t.id === id);
@@ -2790,15 +2450,15 @@ onCompletedMonths: (completedMonths) => {
       direction: 'expense',
       amount: def.price,
       category: 'transport',
-      description: `Покупка транспорта: ${def.name}`,
+      description: `РџРѕРєСѓРїРєР° С‚СЂР°РЅСЃРїРѕСЂС‚Р°: ${def.name}`,
       relatedEntityId: id,
     });
     if (!result.ok) return;
     set((st) => ({ ownedTransport: [...st.ownedTransport, id] }));
-    toast.success(`Приобретено: «${def.name}»`, {
-      description: `+${def.reputation.toLocaleString('ru-RU')} репутации`,
+    toast.success(`РџСЂРёРѕР±СЂРµС‚РµРЅРѕ: В«${def.name}В»`, {
+      description: `+${def.reputation.toLocaleString('ru-RU')} СЂРµРїСѓС‚Р°С†РёРё`,
     });
-    get().pushNotification(`Приобретён транспорт: «${def.name}»`);
+    get().pushNotification(`РџСЂРёРѕР±СЂРµС‚С‘РЅ С‚СЂР°РЅСЃРїРѕСЂС‚: В«${def.name}В»`);
   },
 
   claimQuest: (id) => {
@@ -2809,7 +2469,7 @@ onCompletedMonths: (completedMonths) => {
       direction: 'income',
       amount: quest.reward,
       category: 'quest',
-      description: `Квест: ${id}`,
+      description: `РљРІРµСЃС‚: ${id}`,
     });
     if (!result.ok) return;
     set((st) => ({
@@ -2831,14 +2491,14 @@ onCompletedMonths: (completedMonths) => {
       direction: 'income',
       amount: def.reward,
       category: 'achievement',
-      description: `Достижение: ${id}`,
+      description: `Р”РѕСЃС‚РёР¶РµРЅРёРµ: ${id}`,
       relatedEntityId: id,
     });
     if (!result.ok) return;
     set((st) => ({ achievementsClaimed: [...st.achievementsClaimed, id] }));
   },
 
-  setCompanyName: (name) => set({ companyName: name.slice(0, 24) || 'Моя Империя' }),
+  setCompanyName: (name) => set({ companyName: name.slice(0, 24) || 'РњРѕСЏ РРјРїРµСЂРёСЏ' }),
   setTheme: (theme) => set((st) => ({ settings: { ...st.settings, theme } })),
   toggleSetting: (key) => set((st) => ({ settings: { ...st.settings, [key]: !st.settings[key] } })),
   setSetting: (key, value) => set((st) => ({ settings: { ...st.settings, [key]: value } })),
@@ -2852,68 +2512,68 @@ onCompletedMonths: (completedMonths) => {
 
   changeCareer: (careerId) => {
   set({ currentCareerId: careerId });
-  toast.success(`Вы устроились на новую должность!`);
+  toast.success(`Р’С‹ СѓСЃС‚СЂРѕРёР»РёСЃСЊ РЅР° РЅРѕРІСѓСЋ РґРѕР»Р¶РЅРѕСЃС‚СЊ!`);
 },
 workCareer: () => {
   const s = get();
-  if (!s.currentCareerId) return { ok: false, reason: 'Выберите профессию' };
+  if (!s.currentCareerId) return { ok: false, reason: 'Р’С‹Р±РµСЂРёС‚Рµ РїСЂРѕС„РµСЃСЃРёСЋ' };
   const career = CAREERS_BY_ID[s.currentCareerId];
-  if (!career) return { ok: false, reason: 'Профессия не найдена' };
+  if (!career) return { ok: false, reason: 'РџСЂРѕС„РµСЃСЃРёСЏ РЅРµ РЅР°Р№РґРµРЅР°' };
   
   const prog = s.careerProgress[s.currentCareerId] || { careerId: s.currentCareerId, stageIndex: 0, experience: 0, lastWorkedMonth: -1 };
   if (Math.floor(s.totalGameMonths) <= prog.lastWorkedMonth) {
-    return { ok: false, reason: 'Вы уже работали в этом месяце' };
+    return { ok: false, reason: 'Р’С‹ СѓР¶Рµ СЂР°Р±РѕС‚Р°Р»Рё РІ СЌС‚РѕРј РјРµСЃСЏС†Рµ' };
   }
-  if (s.energy < career.energyCost) return { ok: false, reason: 'Недостаточно энергии' };
+  if (s.energy < career.energyCost) return { ok: false, reason: 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЌРЅРµСЂРіРёРё' };
 
   const mult = career.levelMultipliers[prog.stageIndex];
   const paid = career.baseIncome * mult;
   
   const nextExp = prog.experience + 10;
   let nextStageIndex = prog.stageIndex;
-  // Повышение ступени (каждые 100 опыта, до 9 ступени)
+  // РџРѕРІС‹С€РµРЅРёРµ СЃС‚СѓРїРµРЅРё (РєР°Р¶РґС‹Рµ 100 РѕРїС‹С‚Р°, РґРѕ 9 СЃС‚СѓРїРµРЅРё)
   while (nextStageIndex < 8 && nextExp >= (nextStageIndex + 1) * 100) {
     nextStageIndex++;
   }
 
   const nextProg = { ...prog, experience: nextExp, stageIndex: nextStageIndex, lastWorkedMonth: Math.floor(s.totalGameMonths) };
   
-  get().recordTransaction({ direction: 'income', amount: paid, category: 'work', description: `Работа: ${career.name}` });
+  get().recordTransaction({ direction: 'income', amount: paid, category: 'work', description: `Р Р°Р±РѕС‚Р°: ${career.name}` });
   set({
     energy: s.energy - career.energyCost,
     careerProgress: { ...s.careerProgress, [s.currentCareerId]: nextProg },
     totalEarned: s.totalEarned + paid
   });
-  toast.success(`Вы заработали ${formatMoney(paid)}!`);
+  toast.success(`Р’С‹ Р·Р°СЂР°Р±РѕС‚Р°Р»Рё ${formatMoney(paid)}!`);
   return { ok: true };
 },
 rest: () => {
   const s = get();
-  if (Math.floor(s.totalGameMonths) <= s.lastRestMonth) return { ok: false, reason: 'Отдыхать можно раз в месяц' };
+  if (Math.floor(s.totalGameMonths) <= s.lastRestMonth) return { ok: false, reason: 'РћС‚РґС‹С…Р°С‚СЊ РјРѕР¶РЅРѕ СЂР°Р· РІ РјРµСЃСЏС†' };
   set({ energy: 100, lastRestMonth: Math.floor(s.totalGameMonths) });
-  toast.success('Вы отдохнули. Энергия восстановлена!');
+  toast.success('Р’С‹ РѕС‚РґРѕС…РЅСѓР»Рё. Р­РЅРµСЂРіРёСЏ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅР°!');
   return { ok: true };
 },
-  // ========== ДОСТАВКА НА ДОМ ==========
+  // ========== Р”РћРЎРўРђР’РљРђ РќРђ Р”РћРњ ==========
   buyFoodItem: (foodId, quantity) => {
     const def = FOOD_ITEMS_BY_ID[foodId];
-    if (!def) return { ok: false, reason: 'Блюдо не найдено' };
-    if (quantity <= 0) return { ok: false, reason: 'Некорректное количество' };
+    if (!def) return { ok: false, reason: 'Р‘Р»СЋРґРѕ РЅРµ РЅР°Р№РґРµРЅРѕ' };
+    if (quantity <= 0) return { ok: false, reason: 'РќРµРєРѕСЂСЂРµРєС‚РЅРѕРµ РєРѕР»РёС‡РµСЃС‚РІРѕ' };
 
     const total = def.price * quantity;
     const s = get();
     if (moneyToNumber(s.balanceDecimal) < total) {
-      return { ok: false, reason: 'Недостаточно средств' };
+      return { ok: false, reason: 'РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ' };
     }
 
     const tx = get().recordTransaction({
       direction: 'expense',
       amount: total,
       category: 'food_delivery',
-      description: `Доставка: ${def.name} × ${quantity}`,
+      description: `Р”РѕСЃС‚Р°РІРєР°: ${def.name} Г— ${quantity}`,
       relatedEntityId: foodId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Ошибка' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РћС€РёР±РєР°' };
 
     set((st) => ({
       personalInventory: {
@@ -2921,18 +2581,18 @@ rest: () => {
         [foodId]: (st.personalInventory[foodId] ?? 0) + quantity,
       },
     }));
-    toast.success(`Заказано: ${def.name} × ${quantity}`, {
-      description: `${def.emoji} +${def.energyRestore * quantity} энергии при употреблении`,
+    toast.success(`Р—Р°РєР°Р·Р°РЅРѕ: ${def.name} Г— ${quantity}`, {
+      description: `${def.emoji} +${def.energyRestore * quantity} СЌРЅРµСЂРіРёРё РїСЂРё СѓРїРѕС‚СЂРµР±Р»РµРЅРёРё`,
     });
     return { ok: true };
   },
 
   consumeFoodItem: (foodId) => {
     const def = FOOD_ITEMS_BY_ID[foodId];
-    if (!def) return { ok: false, reason: 'Блюдо не найдено' };
+    if (!def) return { ok: false, reason: 'Р‘Р»СЋРґРѕ РЅРµ РЅР°Р№РґРµРЅРѕ' };
     const s = get();
     const have = s.personalInventory[foodId] ?? 0;
-    if (have <= 0) return { ok: false, reason: 'Нет в инвентаре' };
+    if (have <= 0) return { ok: false, reason: 'РќРµС‚ РІ РёРЅРІРµРЅС‚Р°СЂРµ' };
 
     const nextEnergy = Math.min(100, s.energy + def.energyRestore);
     set((st) => {
@@ -2941,8 +2601,8 @@ rest: () => {
       else nextInv[foodId] = have - 1;
       return { energy: nextEnergy, personalInventory: nextInv };
     });
-    toast.success(`Съедено: ${def.name}`, {
-      description: `+${nextEnergy - s.energy} энергии`,
+    toast.success(`РЎСЉРµРґРµРЅРѕ: ${def.name}`, {
+      description: `+${nextEnergy - s.energy} СЌРЅРµСЂРіРёРё`,
     });
     return { ok: true };
   },
@@ -2979,7 +2639,7 @@ rest: () => {
       return { ok: false, reason: result.reason };
     }
 
-    // Обрезаем журнал — храним только последние N месяцев
+    // РћР±СЂРµР·Р°РµРј Р¶СѓСЂРЅР°Р» вЂ” С…СЂР°РЅРёРј С‚РѕР»СЊРєРѕ РїРѕСЃР»РµРґРЅРёРµ N РјРµСЃСЏС†РµРІ
     const minMonth = monthIndex - s.financeJournalKeepMonths;
     const trimmedJournal = [
       ...s.financeJournal.filter((e) => e.monthIndex >= minMonth),
@@ -2999,8 +2659,8 @@ rest: () => {
     const allEntries = get().financeJournal.filter(
       (e) => e.monthIndex === monthIndex,
     );
-    // Считаем только операции по кошельку игрока. Бизнес-счета
-    // (accountId = 'business:xxx') — внутренние, в доход/расход игрока не идут.
+    // РЎС‡РёС‚Р°РµРј С‚РѕР»СЊРєРѕ РѕРїРµСЂР°С†РёРё РїРѕ РєРѕС€РµР»СЊРєСѓ РёРіСЂРѕРєР°. Р‘РёР·РЅРµСЃ-СЃС‡РµС‚Р°
+    // (accountId = 'business:xxx') вЂ” РІРЅСѓС‚СЂРµРЅРЅРёРµ, РІ РґРѕС…РѕРґ/СЂР°СЃС…РѕРґ РёРіСЂРѕРєР° РЅРµ РёРґСѓС‚.
     let income: Money = '0';
     let expenses: Money = '0';
     for (const entry of allEntries) {
@@ -3034,11 +2694,11 @@ rest: () => {
     return { income, expenses };
   },
 
-  // ========== ФОНДОВЫЙ РЫНОК ==========
+  // ========== Р¤РћРќР”РћР’Р«Р™ Р Р«РќРћРљ ==========
   buyShares: (companyId, shares) => {
     const s = get();
     const company = s.marketCompanies.find((c) => c.id === companyId);
-    if (!company) return { ok: false, reason: 'Компания не найдена' };
+    if (!company) return { ok: false, reason: 'РљРѕРјРїР°РЅРёСЏ РЅРµ РЅР°Р№РґРµРЅР°' };
 
     const existing = s.marketPositions.find((p) => p.companyId === companyId);
     const result = buyShares({
@@ -3056,17 +2716,17 @@ rest: () => {
     const commission = trade.commission;
     const total = moneyAdd(gross, commission);
 
-    // Списать деньги (gross + commission) через recordTransaction
+    // РЎРїРёСЃР°С‚СЊ РґРµРЅСЊРіРё (gross + commission) С‡РµСЂРµР· recordTransaction
     const tx = get().recordTransaction({
       direction: 'expense',
       amount: total,
       category: 'stock_buy',
-      description: `Покупка акций: ${company.name} × ${shares}`,
+      description: `РџРѕРєСѓРїРєР° Р°РєС†РёР№: ${company.name} Г— ${shares}`,
       relatedEntityId: companyId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Не удалось списать' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РќРµ СѓРґР°Р»РѕСЃСЊ СЃРїРёСЃР°С‚СЊ' };
 
-    // Обновить портфель
+    // РћР±РЅРѕРІРёС‚СЊ РїРѕСЂС‚С„РµР»СЊ
     const newPositions = existing
       ? s.marketPositions.map((p) => (p.companyId === companyId ? trade.position! : p))
       : [...s.marketPositions, trade.position!];
@@ -3075,8 +2735,8 @@ rest: () => {
       marketPositions: newPositions,
     });
 
-    toast.success(`Куплено ${shares} акций ${company.name}`, {
-      description: `Потрачено ${formatMoney(total)}`,
+    toast.success(`РљСѓРїР»РµРЅРѕ ${shares} Р°РєС†РёР№ ${company.name}`, {
+      description: `РџРѕС‚СЂР°С‡РµРЅРѕ ${formatMoney(total)}`,
     });
     return { ok: true };
   },
@@ -3084,9 +2744,9 @@ rest: () => {
   sellShares: (companyId, shares) => {
     const s = get();
     const company = s.marketCompanies.find((c) => c.id === companyId);
-    if (!company) return { ok: false, reason: 'Компания не найдена' };
+    if (!company) return { ok: false, reason: 'РљРѕРјРїР°РЅРёСЏ РЅРµ РЅР°Р№РґРµРЅР°' };
     const position = s.marketPositions.find((p) => p.companyId === companyId);
-    if (!position) return { ok: false, reason: 'Нет такой позиции' };
+    if (!position) return { ok: false, reason: 'РќРµС‚ С‚Р°РєРѕР№ РїРѕР·РёС†РёРё' };
 
     const result = sellShares({
       cash: s.balanceDecimal,
@@ -3100,17 +2760,17 @@ rest: () => {
 
     const { result: trade } = result;
     const net = trade.cash;
-    const proceeds = moneySub(net, s.balanceDecimal); // разница
+    const proceeds = moneySub(net, s.balanceDecimal); // СЂР°Р·РЅРёС†Р°
 
-    // Начислить средства через recordTransaction
+    // РќР°С‡РёСЃР»РёС‚СЊ СЃСЂРµРґСЃС‚РІР° С‡РµСЂРµР· recordTransaction
     const tx = get().recordTransaction({
       direction: 'income',
       amount: proceeds,
       category: 'stock_sell',
-      description: `Продажа акций: ${company.name} × ${shares}`,
+      description: `РџСЂРѕРґР°Р¶Р° Р°РєС†РёР№: ${company.name} Г— ${shares}`,
       relatedEntityId: companyId,
     });
-    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'Не удалось начислить' };
+    if (!tx.ok) return { ok: false, reason: tx.reason ?? 'РќРµ СѓРґР°Р»РѕСЃСЊ РЅР°С‡РёСЃР»РёС‚СЊ' };
 
     const newPositions = trade.position
       ? s.marketPositions.map((p) => (p.companyId === companyId ? trade.position! : p))
@@ -3119,8 +2779,8 @@ rest: () => {
     set({ marketPositions: newPositions });
 
     const profit = trade.realizedPnl;
-    toast.success(`Продано ${shares} акций ${company.name}`, {
-      description: `Получено ${formatMoney(proceeds)} · P&L ${formatMoney(profit)}`,
+    toast.success(`РџСЂРѕРґР°РЅРѕ ${shares} Р°РєС†РёР№ ${company.name}`, {
+      description: `РџРѕР»СѓС‡РµРЅРѕ ${formatMoney(proceeds)} В· P&L ${formatMoney(profit)}`,
     });
     return { ok: true, profit };
   },
@@ -3134,12 +2794,12 @@ rest: () => {
 
 export { QUEST_POOL };
 
-// Сохраняем "чистое" начальное состояние для сброса.
-// ВАЖНО: не пропускаем через JSON — иначе вырежутся все actions (функции),
-// и после hardReset стор останется без recordTransaction, buyShares и т.д.
+// РЎРѕС…СЂР°РЅСЏРµРј "С‡РёСЃС‚РѕРµ" РЅР°С‡Р°Р»СЊРЅРѕРµ СЃРѕСЃС‚РѕСЏРЅРёРµ РґР»СЏ СЃР±СЂРѕСЃР°.
+// Р’РђР–РќРћ: РЅРµ РїСЂРѕРїСѓСЃРєР°РµРј С‡РµСЂРµР· JSON вЂ” РёРЅР°С‡Рµ РІС‹СЂРµР¶СѓС‚СЃСЏ РІСЃРµ actions (С„СѓРЅРєС†РёРё),
+// Рё РїРѕСЃР»Рµ hardReset СЃС‚РѕСЂ РѕСЃС‚Р°РЅРµС‚СЃСЏ Р±РµР· recordTransaction, buyShares Рё С‚.Рґ.
 const _initial = useGameStore.getState();
 (useGameStore as any).getInitialState = () => _initial;
-// DevTools: доступ к стору из консоли браузера (только в dev).
+// DevTools: РґРѕСЃС‚СѓРї Рє СЃС‚РѕСЂСѓ РёР· РєРѕРЅСЃРѕР»Рё Р±СЂР°СѓР·РµСЂР° (С‚РѕР»СЊРєРѕ РІ dev).
 if (typeof window !== 'undefined' && import.meta.env?.DEV) {
   (window as any).__game = useGameStore;
 }
