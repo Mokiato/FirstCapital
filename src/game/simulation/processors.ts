@@ -1,4 +1,4 @@
-// src/game/simulation/processors.ts
+﻿// src/game/simulation/processors.ts
 // Единый список процессоров, которые выполняются при завершении игрового месяца.
 // Порядок задаётся полем order. Каждый процессор — чистая функция
 // (state, monthIndex) => state.
@@ -581,7 +581,7 @@ const enterpriseProcessor: MonthlyProcessor<GameState> = {
             }
 
             // ── Проверка лимита NPC ────────────────────────
-            // Один покупатель: toSell (×0.7) и unsold (×0.4) делят один лимит.
+            // [GDD 5.2/6.2] toSell (0.90xP) и unsold (0.45xP) делят B2B-лимит NPC.
             const remaining = getRemainingNpcDemand(monthlyNpcSold, resId);
             const actualToSell = Math.min(toSell, remaining);
             const remainingAfterSell = remaining - actualToSell;

@@ -1,10 +1,9 @@
-import { RESOURCES_BY_ID } from '../../data/resources';
+﻿import { RESOURCES_BY_ID } from '../../data/resources';
 import type { ResourceGroup } from '../../data/resources';
 
 /**
- * Дефолтные лимиты спроса NPC по группам ресурсов.
- * Один покупатель (NPC) — один общий лимит на ресурс за месяц.
- * Все каналы продажи (×0.7, ×0.4 авто-сбыт, ×0.4 ручная) делят его.
+ * Fallback-лимиты B2B по группам ресурсов.
+ * Только для ресурсов без явного npcB2BDemand (в каталоге v2.0 поле есть у всех 46).
  */
 const DEFAULT_BY_GROUP: Record<ResourceGroup, number> = {
   raw: 50_000,
@@ -25,14 +24,17 @@ const OVERRIDES: Record<string, number> = {
   crude_oil: 200_000,
 };
 
+/**
+ * [GDD §6.2] Месячный B2B-спрос NPC = только npcB2BDemand.
+ * B2C — отдельный контур (economy/b2cDemand.ts), в оптовый пул не попадает.
+ * Все B2B-продажи (автосбыт заводов 0.90×P, ручная продажа со Склада,
+ * слив 0.45×P) делят этот лимит через monthlyNpcSold.
+ */
 export function getNpcMonthlyDemand(resourceId: string): number {
   const def = RESOURCES_BY_ID[resourceId];
   if (!def) return 0;
-  // [§6.2–6.3] Общий спрос NPC = сумма B2B- и B2C-каналов.
-  // Все каналы продажи (×0.7, ×0.4, ручная) делят этот лимит.
-  const b2b = def.npcB2BDemand ?? 0;
-  const b2c = def.npcB2CDemand ?? 0;
-  if (b2b > 0 || b2c > 0) return b2b + b2c;
+  const b2b = def.npcB2BDemand;
+  if (typeof b2b === 'number') return Math.max(0, b2b);
   if (OVERRIDES[resourceId] !== undefined) return OVERRIDES[resourceId];
   return DEFAULT_BY_GROUP[def.group] ?? 5_000;
 }
