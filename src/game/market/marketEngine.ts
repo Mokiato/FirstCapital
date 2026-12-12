@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   MarketCompany,
   PricePoint,
 } from '../domain/types';
@@ -13,9 +13,7 @@ const MIN_SHARE_PRICE = '0.01';
 // GDD v2.0 §3.1: 1 тик = 1 месяц, 12 тиков в год. Суб-тики удалены.
 const GAME_MONTHS_PER_YEAR = 12;
 
-// Волатильность за ОДИН МЕСЯЧНЫЙ тик. Старые значения были рассчитаны
-// на 120 тиков/год; пересчитаны ×√10, чтобы годовая волатильность
-// сохранилась при переходе на 12 тиков/год.
+// Волатильность за ОДИН МЕСЯЧНЫЙ тик.
 const VOLATILITY_BY_PROFILE: Record<
   MarketCompany['volatility'],
   number
@@ -66,10 +64,16 @@ export function tickMarket(
       Math.min(1.5, 1 + returnThisTick),
     );
 
-    const nextPrice = moneyMax(
+    // [§11] Клэмп к базовой цене каталога: [basePrice×0.1 … basePrice×100].
+    const base = company.basePrice ?? company.price;
+    const lo = moneyMul(base, 0.1);
+    const hi = moneyMul(base, 100);
+    let nextPrice = moneyMax(
       MIN_SHARE_PRICE,
       moneyMul(company.price, multiplier),
     );
+    if (moneyCmp(nextPrice, lo) < 0) nextPrice = lo;
+    if (moneyCmp(nextPrice, hi) > 0) nextPrice = hi;
 
     const relativeChange = Number(
       moneyDiv(nextPrice, company.price),
@@ -111,9 +115,9 @@ export function applySpeculativeMonthShock(
   let multiplier = 1;
 
   if (roll < 0.01) {
-    multiplier = 10;
+    multiplier = 2;
   } else if (roll > 0.99) {
-    multiplier = 0.2;
+    multiplier = 0.5;
   }
 
   if (multiplier === 1) {
@@ -130,7 +134,7 @@ export function applySpeculativeMonthShock(
     ...company,
     price: nextPrice,
     lastChangePct:
-      multiplier === 10 ? 900 : -80,
+      multiplier === 2 ? 100 : -50,
   };
 }
 

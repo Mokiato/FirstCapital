@@ -1,4 +1,4 @@
-// src/game/market/build.ts
+﻿// src/game/market/build.ts
 // Собирает MarketCompany[] из COMPANIES (data/companies.ts).
 // Единственное место, где живёт начальное состояние рынка.
 
@@ -6,12 +6,12 @@ import type { MarketCompany } from '../domain/types';
 import { COMPANIES } from '../../data/companies';
 import { computeHealthIndex } from './health';
 
-/** Годовой рост по типу поведения. */
+/** Годовой рост по типу поведения (решение баланса v2.0, GDD 11 не задаёт точных чисел). */
 const ANNUAL_GROWTH_BY_BEHAVIOR: Record<string, number> = {
-  stable: 0.08,
-  moderate: 0.15,
-  volatile: 0.25,
-  speculative: 0.40,
+  stable: 0.02,
+  moderate: 0.05,
+  volatile: 0.10,
+  speculative: 0.15,
 };
 
 /** Годовая дивидендная доходность (только если dividends: true). */
@@ -29,6 +29,7 @@ export function buildMarketCompanies(): MarketCompany[] {
       name: c.name,
       sectorId: c.sector,
       price: String(c.basePrice),
+      basePrice: String(c.basePrice),
       history: [
         { minuteIndex: 0, monthIndex: 0, price: String(c.basePrice) },
       ],

@@ -1,4 +1,4 @@
-export type Id = string;
+﻿export type Id = string;
 export type Money = string;
 
 export interface ClockState {
@@ -24,6 +24,7 @@ export interface MarketCompany {
   sectorId: string;
 
   price: Money;
+  basePrice?: Money; // clamp anchor (GDD 11)
   history: PricePoint[];
   lastChangePct: number;
 
